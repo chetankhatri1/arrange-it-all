@@ -9,10 +9,8 @@ final class StatusItemController {
     private var featureItems: [NSMenuItem] = []
 
     init() {
-        let image = NSImage(systemSymbolName: "rectangle.split.3x2", accessibilityDescription: "Arrange It All")
-        image?.isTemplate = true
-        statusItem.button?.image = image
         statusItem.menu = menu
+        setWarning(false)
         rebuildMenu()
     }
 
@@ -21,12 +19,23 @@ final class StatusItemController {
         rebuildMenu()
     }
 
+    /// Shows a warning triangle instead of the normal icon, e.g. while a permission is missing.
+    func setWarning(_ warning: Bool) {
+        let name = warning ? "exclamationmark.triangle" : "rectangle.split.3x2"
+        let description = warning ? "Arrange It All needs Accessibility permission" : "Arrange It All"
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
+        image?.isTemplate = true
+        statusItem.button?.image = image
+    }
+
     private func rebuildMenu() {
         menu.removeAllItems()
         for item in featureItems {
             menu.addItem(item)
         }
-        menu.addItem(.separator())
+        if !featureItems.isEmpty {
+            menu.addItem(.separator())
+        }
         let quit = NSMenuItem(title: "Quit Arrange It All", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.keyEquivalentModifierMask = .command
         menu.addItem(quit)
