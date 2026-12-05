@@ -26,11 +26,13 @@ final class StatusItemController: NSObject {
 
     /// Shows a warning triangle instead of the normal icon, e.g. while a permission is missing.
     func setWarning(_ warning: Bool) {
-        let name = warning ? "exclamationmark.triangle" : "rectangle.split.3x2"
+        let name = warning ? "exclamationmark.triangle" : "rectangle.grid.3x2"
         let description = warning ? "Arrange It All needs Accessibility permission" : "Arrange It All"
         let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
         image?.isTemplate = true
         statusItem.button?.image = image
+        // A symbol missing on this macOS version would leave an empty, invisible item.
+        statusItem.button?.title = image == nil ? (warning ? "⚠︎" : "⊞") : ""
     }
 
     /// Greys the icon out, e.g. while paused.
