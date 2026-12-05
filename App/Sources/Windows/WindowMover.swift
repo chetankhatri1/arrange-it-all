@@ -9,8 +9,10 @@ private let log = Logger(subsystem: "io.github.chetankhatri1.ArrangeItAll", cate
 enum WindowMover {
     private static let enhancedUserInterface = "AXEnhancedUserInterface"
 
+    /// `bounds` is the visible area of the target's screen; a window that can't take the
+    /// target size is kept inside it.
     @MainActor
-    static func move(_ window: AXWindow, to target: CGRect) {
+    static func move(_ window: AXWindow, to target: CGRect, within bounds: CGRect) {
         let app = AXUIElementCreateApplication(window.pid)
 
         // Chromium and Electron apps (Chrome, VS Code, Slack…) turn on AXEnhancedUserInterface
@@ -29,7 +31,7 @@ enum WindowMover {
 
         // A window with a minimum or fixed size: keep its size and place it inside the box.
         if let actual = window.frame, actual.size != target.size {
-            setPosition(window, fittedFrame(actualSize: actual.size, in: target).origin)
+            setPosition(window, fittedFrame(actualSize: actual.size, in: target, within: bounds).origin)
         }
     }
 

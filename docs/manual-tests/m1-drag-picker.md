@@ -18,3 +18,8 @@ Tick each box when it passes. Note anything that fails underneath its line.
 - [ ] 8. **Pause:** choose Pause from the menu (the icon greys out). Dragging does nothing. Choose it again to resume; dragging works again.
 - [ ] 9. **Idle performance:** run `top -l 2 -s 3 -stats command,cpu,mem | grep "Arrange It All"`. The second sample shows CPU 0.0–0.3% and MEM under 50M.
 - [ ] 10. **Feel:** the strip appears without visible delay, and snaps feel instant.
+- [ ] 11. **Small screen, big window:** on the laptop alone, snap System Settings into the right third and into the 6-grid bottom-right box. It stays fully on screen and above the Dock.
+- [ ] 12. **Mission Control drop:** drag a window and hold it against the top edge until Mission Control opens. Drop it on another desktop: it isn't resized. Drag again and drop it back on this desktop: no unexpected snap.
+- [ ] 13. **Other arrangements:** in System Settings → Displays, put the 43" above and to the left of the laptop, then repeat items 1 and 3.
+- [ ] 14. **Trackpad dragging:** with three-finger drag (or tap-to-drag) on, drag a window and pause for a second mid-drag. The strip stays up, and dropping into a box still snaps.
+- [ ] 15. **Memory after use:** after a dozen drags on the 43", run the command from item 9. MEM stays under 50M.

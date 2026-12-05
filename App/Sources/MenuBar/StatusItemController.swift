@@ -84,7 +84,7 @@ final class StatusItemController: NSObject {
         guard let screen = screenContaining(CGPoint(x: frame.midX, y: frame.midY), in: screens) ?? screens.first else { return }
         let layout = BuiltInLayouts.sixGrid
         let target = zoneFrame(layout.zones[sender.tag - 1], in: layout, on: screen.visibleFrame)
-        WindowMover.move(window, to: target)
+        WindowMover.move(window, to: target, within: screen.visibleFrame)
     }
 
     /// Shows the strip on the screen under the mouse with the bottom-right 6-grid box

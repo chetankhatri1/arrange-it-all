@@ -101,7 +101,8 @@ final class DragCoordinator {
     private func commit(at point: CGPoint) {
         guard let window,
               let target = resolveTarget(at: point, screens: screens, strip: strip),
-              let frame = targetFrame(for: target, screens: screens)
+              let frame = targetFrame(for: target, screens: screens),
+              let bounds = screens.first(where: { $0.id == target.screenID })?.visibleFrame
         else {
             log.debug("drop at \(String(describing: point), privacy: .public): no target")
             return
@@ -109,7 +110,7 @@ final class DragCoordinator {
         log.debug("drop on \(target.layoutID, privacy: .public) box \(target.zoneIndex) → \(String(describing: frame), privacy: .public)")
         // After mouse-up, on the next run-loop turn, so the app has finished its own drag.
         DispatchQueue.main.async {
-            WindowMover.move(window, to: frame)
+            WindowMover.move(window, to: frame, within: bounds)
         }
     }
 
