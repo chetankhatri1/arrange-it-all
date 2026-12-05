@@ -55,6 +55,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func grantAccessibility() {
-        AccessibilityPermission.openSettings()
+        AccessibilityPermission.request()
     }
 }
