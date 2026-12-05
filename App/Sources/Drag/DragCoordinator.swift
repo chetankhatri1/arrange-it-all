@@ -1,5 +1,8 @@
 import AppKit
 import ArrangeCore
+import os
+
+private let log = Logger(subsystem: "io.github.chetankhatri1.ArrangeItAll", category: "Drag")
 
 /// Connects mouse events to the drag tracker, the overlay and the window mover.
 @MainActor
@@ -36,18 +39,29 @@ final class DragCoordinator {
         switch event {
         case let .down(point):
             window = AXWindow.at(point)
-            dragEvent = .mouseDown(at: point, windowFrame: window?.frame)
+            let frame = window?.frame
+            log.debug("down at \(String(describing: point), privacy: .public): window \(frame.map { String(describing: $0) } ?? "none", privacy: .public)")
+            dragEvent = .mouseDown(at: point, windowFrame: frame)
         case let .dragged(point):
             // Read the window's frame only until the gesture is decided.
             let isPressed = if case .pressed = tracker.phase { true } else { false }
-            dragEvent = .mouseDragged(to: point, windowFrame: isPressed ? window?.frame : nil)
+            let frame = isPressed ? window?.frame : nil
+            if isPressed {
+                log.debug("dragged to \(String(describing: point), privacy: .public): window \(frame.map { String(describing: $0) } ?? "unreadable", privacy: .public)")
+            }
+            dragEvent = .mouseDragged(to: point, windowFrame: frame)
         case let .up(point):
             dragEvent = .mouseUp(at: point)
         case .escape:
             dragEvent = .escape
         }
 
-        for action in tracker.handle(dragEvent) {
+        let before = tracker.phase
+        let actions = tracker.handle(dragEvent)
+        if tracker.phase != before {
+            log.debug("phase \(String(describing: before), privacy: .public) → \(String(describing: self.tracker.phase), privacy: .public)")
+        }
+        for action in actions {
             perform(action)
         }
         if case .up = event {
@@ -88,7 +102,11 @@ final class DragCoordinator {
         guard let window,
               let target = resolveTarget(at: point, screens: screens, strip: strip),
               let frame = targetFrame(for: target, screens: screens)
-        else { return }
+        else {
+            log.debug("drop at \(String(describing: point), privacy: .public): no target")
+            return
+        }
+        log.debug("drop on \(target.layoutID, privacy: .public) box \(target.zoneIndex) → \(String(describing: frame), privacy: .public)")
         // After mouse-up, on the next run-loop turn, so the app has finished its own drag.
         DispatchQueue.main.async {
             WindowMover.move(window, to: frame)
