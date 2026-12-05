@@ -1,0 +1,8 @@
+// Shared build settings. Signing defaults to ad-hoc so anyone can build.
+// To keep macOS's Accessibility permission across rebuilds, copy
+// Local.xcconfig.example to Local.xcconfig (gitignored) and set your team.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
