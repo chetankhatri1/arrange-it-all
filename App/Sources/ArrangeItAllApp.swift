@@ -1,9 +1,15 @@
 import AppKit
+import ApplicationServices
 
 @main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemController: StatusItemController?
+    private let overlay = OverlayController()
+    private lazy var dragCoordinator = DragCoordinator(overlay: overlay)
+    private lazy var mouseMonitor = MouseMonitor { [weak self] event in
+        self?.dragCoordinator.handle(event)
+    }
 
     static func main() {
         let app = NSApplication.shared
@@ -14,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A hung app must not freeze dragging for the system default of ~6 s per call.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+
         let statusItem = StatusItemController()
         statusItemController = statusItem
 
@@ -29,10 +38,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Runs once the app may move windows. Later milestones start their features here.
+    /// Runs once the app may move windows: starts the drag picker.
     private func permissionGranted() {
         statusItemController?.setWarning(false)
-        statusItemController?.setMenuItems([])
+        let pause = NSMenuItem(title: "Pause Arrange It All", action: #selector(togglePause(_:)), keyEquivalent: "")
+        pause.target = self
+        statusItemController?.setMenuItems([pause])
+        mouseMonitor.start()
+    }
+
+    @objc private func togglePause(_ sender: NSMenuItem) {
+        dragCoordinator.isEnabled.toggle()
+        let paused = !dragCoordinator.isEnabled
+        sender.state = paused ? .on : .off
+        statusItemController?.setDimmed(paused)
     }
 
     @objc private func grantAccessibility() {

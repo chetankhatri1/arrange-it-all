@@ -4,6 +4,15 @@ A small, open-source macOS menu-bar app for arranging windows: drag a window and
 
 **Status: early development.** Nothing is released yet. The design lives in [`docs/superpowers/specs/`](docs/superpowers/specs/) and the build plans in [`docs/superpowers/plans/`](docs/superpowers/plans/).
 
+## Using it
+
+- **Drag a window** by its title bar. After a short distance a strip of layouts appears at the top of that screen. Move over a box in any layout and a blue preview shows where the window will go; let go to snap it there.
+- **Drag to an edge** instead: left or right edge for a half, a corner for a quarter, the top edge (away from the strip) for full screen. Edges shared with another screen never snap, so you can still move windows between screens.
+- **Press Esc** mid-drag to hide the strip and move the window normally.
+- **Pause** from the menu-bar icon turns all of this off until you choose it again.
+
+Turn off Dell Display Manager's Easy Arrange and macOS's own edge tiling (System Settings → Desktop & Dock) so windows don't get snapped twice. A guided setup for this is planned.
+
 ## Build from source
 
 Requires macOS 14 or later and Xcode.

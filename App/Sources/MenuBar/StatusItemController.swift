@@ -33,6 +33,11 @@ final class StatusItemController: NSObject {
         statusItem.button?.image = image
     }
 
+    /// Greys the icon out, e.g. while paused.
+    func setDimmed(_ dimmed: Bool) {
+        statusItem.button?.appearsDisabled = dimmed
+    }
+
     private func rebuildMenu() {
         menu.removeAllItems()
         for item in featureItems {
