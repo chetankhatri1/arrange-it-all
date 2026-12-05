@@ -115,7 +115,9 @@ public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [Runni
     let layoutBundles = Set(layout.windows.map(\.bundleID))
     let layoutApps = apps.filter { $0.bundleID.map(layoutBundles.contains) ?? false }
     let unhide = layoutApps.filter(\.isHidden).map(\.pid).sorted()
-    let hide = visibleAppPIDs.subtracting(layoutApps.map(\.pid)).sorted()
+    // Hide the rest only if something of the layout was placed here: restoring from a desktop
+    // the layout's windows aren't on must not leave the user with nothing showing.
+    let hide = moves.isEmpty ? [] : visibleAppPIDs.subtracting(layoutApps.map(\.pid)).sorted()
 
     var unmatchedCount: [String: Int] = [:]
     for index in result.unmatchedSaved {

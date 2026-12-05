@@ -61,3 +61,10 @@ private let apps = [
 @Test func fullSuccessIsSilent() {
     #expect(restoreSummary(RestorePlan(moves: [PlannedMove(liveID: 1, frame: .zero, unminimize: false)], unhide: [], hide: [], skipped: []), layoutName: "Work") == nil)
 }
+
+@Test func nothingPlacedMeansNothingHidden() {   // e.g. restoring from a desktop the layout's windows aren't on
+    let plan = planRestore(layout: work, screens: [laptop], apps: apps, live: [], visibleAppPIDs: [100, 300, 500],
+                           launchFailures: ["com.tinyspeck.slackmacgap": .notInstalled])
+    #expect(plan.moves.isEmpty)
+    #expect(plan.hide.isEmpty)
+}
