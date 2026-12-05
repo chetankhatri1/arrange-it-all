@@ -45,6 +45,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pause.target = self
         statusItemController?.setMenuItems([pause])
         mouseMonitor.start()
+        #if DEBUG
+        // Lets the builder take a window dump without clicking: open --env ARRANGE_IT_ALL_DUMP=1 …
+        if ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_DUMP"] == "1" {
+            WindowDump.write()
+            WindowInventory.logInventory()
+        }
+        #endif
     }
 
     @objc private func togglePause(_ sender: NSMenuItem) {

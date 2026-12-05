@@ -70,6 +70,13 @@ final class StatusItemController: NSObject {
         let preview = NSMenuItem(title: "Preview strip (3 s)", action: #selector(debugPreview), keyEquivalent: "")
         preview.target = self
         submenu.addItem(preview)
+        submenu.addItem(.separator())
+        let dump = NSMenuItem(title: "Dump windows", action: #selector(debugDump), keyEquivalent: "")
+        dump.target = self
+        submenu.addItem(dump)
+        let inventory = NSMenuItem(title: "Log inventory", action: #selector(debugInventory), keyEquivalent: "")
+        inventory.target = self
+        submenu.addItem(inventory)
         let item = NSMenuItem(title: "Debug", action: nil, keyEquivalent: "")
         item.submenu = submenu
         return item
@@ -85,6 +92,17 @@ final class StatusItemController: NSObject {
         let layout = BuiltInLayouts.sixGrid
         let target = zoneFrame(layout.zones[sender.tag - 1], in: layout, on: screen.visibleFrame)
         WindowMover.move(window, to: target, within: screen.visibleFrame)
+    }
+
+    /// Writes the window dump and shows it in Finder.
+    @objc private func debugDump() {
+        if let url = WindowDump.write() {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    @objc private func debugInventory() {
+        WindowInventory.logInventory()
     }
 
     /// Shows the strip on the screen under the mouse with the bottom-right 6-grid box
