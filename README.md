@@ -13,6 +13,28 @@ A small, open-source macOS menu-bar app for arranging windows: drag a window and
 
 Turn off Dell Display Manager's Easy Arrange and macOS's own edge tiling (System Settings → Desktop & Dock) so windows don't get snapped twice. A guided setup for this is planned.
 
+## Saved layouts
+
+Save the windows on your current desktop as a named layout, with their apps, and bring the whole
+arrangement back later.
+
+- **Save Layout…** in the menu-bar menu lists the windows on this desktop, grouped by app. Untick any
+  you don't want, name it, and save. Saving with an existing name asks before replacing it.
+- **Choose a layout** in the menu to restore it with a full switch: apps that aren't running are
+  opened, every window goes back to its place (minimised and hidden ones come back), and other apps
+  with windows showing are hidden. Nothing is ever closed or quit.
+- If something can't be restored (an app that isn't installed, a window on another desktop), a short
+  notice says what was skipped.
+- **Delete Saved Layout** removes one.
+
+Turn off Stage Manager while using saved layouts: with it on, windows parked at the side can't be told
+apart from visible ones. Apps that get opened reopen whatever documents or tabs they normally would.
+
+Layouts are kept in `~/Library/Application Support/Arrange It All/saved-layouts.json`.
+
+**Why do hidden apps disappear from my other desktops too?** Hiding is per app in macOS, so an app
+hidden by a restore is hidden on every desktop. Click its Dock icon to bring it back.
+
 ## Build from source
 
 Requires macOS 14 or later and Xcode.
