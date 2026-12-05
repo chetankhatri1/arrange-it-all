@@ -1,0 +1,43 @@
+import CoreGraphics
+import Testing
+import ArrangeCore
+
+private func saved(_ app: String, _ title: String, _ index: Int, appName: String? = nil) -> SavedWindow {
+    SavedWindow(bundleID: app, appName: appName ?? app, title: title, indexInApp: index, screenID: "mbp", relativeFrame: .zero, absoluteFrame: .zero, isMinimized: false)
+}
+private func live(_ id: Int, _ app: String, _ title: String, _ index: Int) -> LiveWindow {
+    LiveWindow(id: id, bundleID: app, title: title, indexInApp: index, isMinimized: false)
+}
+
+@Test func exactTitlesMatchFirst() {
+    let result = matchWindows(saved: [saved("chrome", "Inbox", 0), saved("chrome", "Docs", 1)],
+                              live: [live(10, "chrome", "Docs", 0), live(11, "chrome", "Inbox", 1)])
+    #expect(result == WindowMatches(matches: [WindowMatch(savedIndex: 0, liveID: 11), WindowMatch(savedIndex: 1, liveID: 10)], unmatchedSaved: []))
+}
+
+@Test func closeTitleMatchesAfterAppSuffixAndTabChanges() {
+    let result = matchWindows(saved: [saved("chrome", "Inbox (3) - Gmail - Google Chrome", 0, appName: "Google Chrome")],
+                              live: [live(1, "chrome", "Calendar - Google Chrome", 0), live(2, "chrome", "Inbox (5) - Gmail - Google Chrome", 1)])
+    #expect(result.matches == [WindowMatch(savedIndex: 0, liveID: 2)])
+}
+
+@Test func indexOrderMatchesWhatTitlesCannot() {
+    let result = matchWindows(saved: [saved("term", "zsh", 0), saved("term", "zsh", 1), saved("term", "vim notes", 2)],
+                              live: [live(1, "term", "bash", 0), live(2, "term", "python", 1)])
+    #expect(result == WindowMatches(matches: [WindowMatch(savedIndex: 0, liveID: 1), WindowMatch(savedIndex: 1, liveID: 2)], unmatchedSaved: [2]))
+}
+
+@Test func otherAppsNeverMatch() {
+    #expect(matchWindows(saved: [saved("a", "Notes", 0)], live: [live(1, "b", "Notes", 0)]) == WindowMatches(matches: [], unmatchedSaved: [0]))
+}
+
+@Test func extraLiveWindowsAreLeftAlone() {
+    let result = matchWindows(saved: [saved("a", "One", 0)], live: [live(1, "a", "Two", 0), live(2, "a", "One", 1)])
+    #expect(result == WindowMatches(matches: [WindowMatch(savedIndex: 0, liveID: 2)], unmatchedSaved: []))
+}
+
+@Test func closeTitleTieGoesToLowestIndex() {
+    let result = matchWindows(saved: [saved("a", "q3 report draft", 0)],
+                              live: [live(1, "a", "q3 report v2", 1), live(2, "a", "q3 report v2", 0)])
+    #expect(result.matches == [WindowMatch(savedIndex: 0, liveID: 2)])
+}

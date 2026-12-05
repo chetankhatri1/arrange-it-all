@@ -1,0 +1,111 @@
+import Foundation
+
+/// A window that exists right now, as the restore sees it.
+public struct LiveWindow: Equatable, Sendable {
+    /// An opaque key the app assigns, used to find the real window again.
+    public let id: Int
+    public let bundleID: String
+    public let title: String
+    public let indexInApp: Int
+    public let isMinimized: Bool
+
+    public init(id: Int, bundleID: String, title: String, indexInApp: Int, isMinimized: Bool) {
+        self.id = id
+        self.bundleID = bundleID
+        self.title = title
+        self.indexInApp = indexInApp
+        self.isMinimized = isMinimized
+    }
+}
+
+public struct WindowMatch: Equatable, Sendable {
+    /// Index into the `saved` array.
+    public let savedIndex: Int
+    public let liveID: Int
+
+    public init(savedIndex: Int, liveID: Int) {
+        self.savedIndex = savedIndex
+        self.liveID = liveID
+    }
+}
+
+public struct WindowMatches: Equatable, Sendable {
+    /// Sorted by `savedIndex`.
+    public let matches: [WindowMatch]
+    /// Indices into the `saved` array with no live window, ascending.
+    public let unmatchedSaved: [Int]
+
+    public init(matches: [WindowMatch], unmatchedSaved: [Int]) {
+        self.matches = matches
+        self.unmatchedSaved = unmatchedSaved
+    }
+}
+
+/// Pairs saved windows with live ones of the same app (spec §5.5): exact title first, then a
+/// close title, then the order of the app's windows. Each live window is used at most once;
+/// live windows left over are not touched.
+public func matchWindows(saved: [SavedWindow], live: [LiveWindow]) -> WindowMatches {
+    var pairs: [Int: Int] = [:]   // saved index → live id
+    var used = Set<Int>()         // live ids
+
+    func unused(for window: SavedWindow) -> [LiveWindow] {
+        live.filter { $0.bundleID == window.bundleID && !used.contains($0.id) }
+            .sorted { $0.indexInApp < $1.indexInApp }
+    }
+    func pair(_ savedIndex: Int, _ window: LiveWindow) {
+        pairs[savedIndex] = window.id
+        used.insert(window.id)
+    }
+
+    // 1. Exact title.
+    for (index, window) in saved.enumerated() where pairs[index] == nil {
+        if let found = unused(for: window).first(where: { $0.title == window.title }) {
+            pair(index, found)
+        }
+    }
+
+    // 2. Close title: word overlap of at least half, after removing the app-name suffix.
+    for (index, window) in saved.enumerated() where pairs[index] == nil {
+        let savedWords = titleWords(window.title, appName: window.appName)
+        var best: (window: LiveWindow, score: Double)?
+        for candidate in unused(for: window) {   // ascending index, so ">" keeps the lowest on ties
+            let score = similarity(savedWords, titleWords(candidate.title, appName: window.appName))
+            if score >= 0.5, score > (best?.score ?? -1) {
+                best = (candidate, score)
+            }
+        }
+        if let best { pair(index, best.window) }
+    }
+
+    // 3. Index order, per app.
+    let remainingByApp = Dictionary(grouping: saved.indices.filter { pairs[$0] == nil }) { saved[$0].bundleID }
+    for (_, indices) in remainingByApp {
+        let ordered = indices.sorted { (saved[$0].indexInApp, $0) < (saved[$1].indexInApp, $1) }
+        for (savedIndex, window) in zip(ordered, unused(for: saved[ordered[0]])) {
+            pair(savedIndex, window)
+        }
+    }
+
+    let matches = pairs.keys.sorted().map { WindowMatch(savedIndex: $0, liveID: pairs[$0]!) }
+    let unmatched = saved.indices.filter { pairs[$0] == nil }
+    return WindowMatches(matches: matches, unmatchedSaved: unmatched)
+}
+
+/// Lowercased, trimmed, with a trailing " - <app>" (or en/em dash) removed, split into words.
+private func titleWords(_ title: String, appName: String) -> Set<String> {
+    var text = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    let app = appName.lowercased()
+    for separator in [" - ", " — ", " – "] where !app.isEmpty && text.hasSuffix(separator + app) {
+        text.removeLast(separator.count + app.count)
+        break
+    }
+    let words = text.split { !($0.isLetter || $0.isNumber) }.map(String.init)
+    return Set(words)
+}
+
+/// Shared words ÷ all words (Jaccard). Two empty sets score 0.
+private func similarity(_ a: Set<String>, _ b: Set<String>) -> Double {
+    let union = a.union(b)
+    guard !union.isEmpty else { return 0 }
+    return Double(a.intersection(b).count) / Double(union.count)
+}
