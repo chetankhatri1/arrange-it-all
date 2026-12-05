@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private let library = SavedLayoutLibrary(store: SavedLayoutStore(directory: SavedLayoutLibrary.defaultDirectory))
     private let saveLayoutWindow = SaveLayoutWindow()
+    private let restorer = LayoutRestorer()
+    private lazy var notice = NoticePanel()
     private lazy var pauseItem: NSMenuItem = {
         let item = NSMenuItem(title: "Pause Arrange It All", action: #selector(togglePause(_:)), keyEquivalent: "")
         item.target = self
@@ -83,12 +85,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// The feature part of the menu. Shown only once the app may move windows.
+    /// The feature part of the menu: saved layouts, Save Layout…, Delete ▸, Pause.
+    /// Shown only once the app may move windows; rebuilt whenever the library changes.
     private func rebuildMenu() {
         guard isTrusted else { return }
+        var items: [NSMenuItem] = []
+        if library.layouts.isEmpty {
+            items.append(NSMenuItem(title: "No saved layouts", action: nil, keyEquivalent: ""))
+        } else {
+            for layout in library.layouts {
+                let item = NSMenuItem(title: layout.name, action: #selector(restoreLayout(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = layout.id
+                items.append(item)
+            }
+        }
+
         let save = NSMenuItem(title: "Save Layout…", action: #selector(saveLayout), keyEquivalent: "")
         save.target = self
-        statusItemController?.setMenuItems([save, .separator(), pauseItem])
+        items.append(save)
+
+        if !library.layouts.isEmpty {
+            let submenu = NSMenu()
+            for layout in library.layouts {
+                let item = NSMenuItem(title: layout.name, action: #selector(deleteLayout(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = layout.id
+                submenu.addItem(item)
+            }
+            let delete = NSMenuItem(title: "Delete Saved Layout", action: nil, keyEquivalent: "")
+            delete.submenu = submenu
+            items.append(delete)
+        }
+
+        items += [.separator(), pauseItem]
+        statusItemController?.setMenuItems(items)
+    }
+
+    private func layout(for item: NSMenuItem) -> SavedLayout? {
+        guard let id = item.representedObject as? UUID else { return nil }
+        return library.layouts.first { $0.id == id }
+    }
+
+    /// Works while paused: Pause stops automatic behaviour, and this is a deliberate request.
+    @objc private func restoreLayout(_ sender: NSMenuItem) {
+        guard let layout = layout(for: sender) else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let plan = await self.restorer.restore(layout) else { return }
+            if let text = restoreSummary(plan, layoutName: layout.name) {
+                self.showNotice(text)
+            }
+        }
+    }
+
+    @objc private func deleteLayout(_ sender: NSMenuItem) {
+        guard let layout = layout(for: sender) else { return }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(layout.name)”?"
+        alert.informativeText = "This can't be undone."
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try library.delete(id: layout.id)
+        } catch {
+            let failure = NSAlert()
+            failure.messageText = "Couldn't delete the layout"
+            failure.informativeText = error.localizedDescription
+            failure.runModal()
+        }
     }
 
     @objc private func saveLayout() {
@@ -98,9 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         saveLayoutWindow.present(inventory: inventory, screens: screens, library: library)
     }
 
-    /// Placeholder until the notice panel exists (Task 8).
     private func showNotice(_ text: String) {
         log.notice("Notice: \(text, privacy: .public)")
+        notice.show(text)
     }
 
     @objc private func togglePause(_ sender: NSMenuItem) {
