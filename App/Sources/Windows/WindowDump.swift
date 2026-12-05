@@ -10,6 +10,25 @@ private let log = Logger(subsystem: "io.github.chetankhatri1.ArrangeItAll", cate
 /// stays on this Mac.
 @MainActor
 enum WindowDump {
+    /// One line per element: role, subrole, title, description, frame and actions; children
+    /// indented below, up to 8 levels and 60 children each.
+    private static func describe(_ element: AXUIElement, depth: Int, into lines: inout [String]) {
+        var names: CFArray?
+        AXUIElementCopyActionNames(element, &names)
+        let actions = (names as? [String])?.joined(separator: ",") ?? ""
+        let origin = element.point(kAXPositionAttribute).map { "\(Int($0.x)),\(Int($0.y))" } ?? "?"
+        let size = element.size(kAXSizeAttribute).map { "\(Int($0.width))x\(Int($0.height))" } ?? "?"
+        let indent = String(repeating: "  ", count: depth)
+        lines.append("\(indent)\(element.string(kAXRoleAttribute) ?? "-") sub=\(element.string(kAXSubroleAttribute) ?? "-") title=\"\(element.string(kAXTitleAttribute) ?? "")\" desc=\"\(element.string(kAXDescriptionAttribute) ?? "")\" id=\(element.string("AXIdentifier") ?? "-") frame=\(origin) \(size) actions=[\(actions)]")
+        guard depth < 8 else { return }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+              let children = value as? [AXUIElement] else { return }
+        for child in children.prefix(60) {
+            describe(child, depth: depth + 1, into: &lines)
+        }
+    }
+
     @discardableResult
     static func write() -> URL? {
         var lines = ["# Accessibility windows, by app (regular apps, not this one)"]
@@ -29,6 +48,13 @@ enum WindowDump {
                 let size = window.size(kAXSizeAttribute).map { "\(Int($0.width))x\(Int($0.height))" } ?? "?"
                 lines.append("  [\(index)] role=\(window.string(kAXRoleAttribute) ?? "-") subrole=\(window.string(kAXSubroleAttribute) ?? "-") title=\"\(window.string(kAXTitleAttribute) ?? "")\" frame=\(origin) \(size) minimized=\(window.bool(kAXMinimizedAttribute).map(String.init) ?? "?") fullscreen=\(window.bool("AXFullScreen").map(String.init) ?? "?")")
             }
+        }
+
+        lines += ["", "# Stage Manager: the WindowManager process's Accessibility tree"]
+        if let manager = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").first {
+            describe(AXUIElementCreateApplication(manager.processIdentifier), depth: 0, into: &lines)
+        } else {
+            lines.append("(WindowManager not running)")
         }
 
         lines += ["", "# On-screen windows from the window server (front to back)"]

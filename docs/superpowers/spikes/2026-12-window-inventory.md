@@ -23,3 +23,19 @@ Spaces" on. Tool: Debug ▸ Dump windows (or `open --env ARRANGE_IT_ALL_DUMP=1 �
 (e.g. Chrome 1579×1130), while the window server lists them only as ~120–165 pt thumbnails (layer 0,
 owned by the real app). So with Stage Manager on, capture misses them and the "visible apps" filter
 counts the thumbnails as visible windows. Confirms the plan's precondition: Stage Manager off.
+
+## Stage Manager's strip (5 Dec 2026, 14:0x) — owner wants to keep Stage Manager
+
+Read-only dump of the `com.apple.WindowManager` process's Accessibility tree, Stage Manager on:
+
+- `AXApplication "WindowManager"` (actions `AXShowDesktop`, `AXHideDesktop`)
+  - `AXGroup id=sm.space` (the whole screen)
+    - `AXList id=sm.strip` — the side strip
+      - one `AXButton` per set in the strip, titled with the set's front window title, actions
+        **`AXPress`** (bring that set to the stage) and **`AXAddToStage`** (add it to the current stage,
+        like shift-clicking a thumbnail).
+
+So the app can see the strip's sets and act on them through public Accessibility calls (no private
+API), though these actions are undocumented and could change in a macOS update. Parked sets appear in
+the window server as thumbnails owned by both WindowManager and the real app; Accessibility still
+reports parked windows at their full frame (dump 1).
