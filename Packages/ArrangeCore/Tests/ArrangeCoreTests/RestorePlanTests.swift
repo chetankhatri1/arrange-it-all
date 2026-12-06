@@ -29,12 +29,12 @@ private let apps = [
 @Test func visibleAppsIgnoreSelfNonRegularTinyAndOtherLayers() {
     let big = CGRect(x: 0, y: 39, width: 900, height: 1130)
     let windows = [
-        OnScreenWindow(pid: 100, layer: 0, bounds: big, alpha: 1),
-        OnScreenWindow(pid: 999, layer: 0, bounds: big, alpha: 1),
-        OnScreenWindow(pid: 600, layer: 0, bounds: big, alpha: 1),
-        OnScreenWindow(pid: 400, layer: 25, bounds: CGRect(x: 593, y: 0, width: 614, height: 56), alpha: 1),
-        OnScreenWindow(pid: 300, layer: 0, bounds: CGRect(x: 0, y: 0, width: 40, height: 40), alpha: 1),
-        OnScreenWindow(pid: 500, layer: 0, bounds: big, alpha: 0),
+        OnScreenWindow(pid: 100, layer: 0, bounds: big, alpha: 1, number: 0),
+        OnScreenWindow(pid: 999, layer: 0, bounds: big, alpha: 1, number: 0),
+        OnScreenWindow(pid: 600, layer: 0, bounds: big, alpha: 1, number: 0),
+        OnScreenWindow(pid: 400, layer: 25, bounds: CGRect(x: 593, y: 0, width: 614, height: 56), alpha: 1, number: 0),
+        OnScreenWindow(pid: 300, layer: 0, bounds: CGRect(x: 0, y: 0, width: 40, height: 40), alpha: 1, number: 0),
+        OnScreenWindow(pid: 500, layer: 0, bounds: big, alpha: 0, number: 0),
     ]
     #expect(appsWithVisibleWindows(windows, apps: apps, selfPID: 999) == [100])
 }
@@ -67,4 +67,13 @@ private let apps = [
                            launchFailures: ["com.tinyspeck.slackmacgap": .notInstalled])
     #expect(plan.moves.isEmpty)
     #expect(plan.hide.isEmpty)
+}
+
+@Test func runningAppWithNoWindowsHereIsReopened() {   // VS Code's last window was closed, the app still runs
+    let live = [LiveWindow(id: 1, bundleID: "com.google.Chrome", title: "Inbox", indexInApp: 0, isMinimized: false)]
+    #expect(appsToReopen(work, running: apps, live: live, withWindowsElsewhere: []) == ["com.microsoft.VSCode"])
+}
+
+@Test func appWithWindowsOnAnotherDesktopIsNotReopened() {
+    #expect(appsToReopen(work, running: apps, live: [], withWindowsElsewhere: ["com.microsoft.VSCode"]) == ["com.google.Chrome"])
 }

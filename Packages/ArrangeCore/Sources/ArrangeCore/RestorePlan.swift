@@ -23,12 +23,15 @@ public struct OnScreenWindow: Equatable, Sendable {
     public let layer: Int
     public let bounds: CGRect
     public let alpha: Double
+    /// The window server's number for the window, fixed for the window's lifetime.
+    public let number: Int
 
-    public init(pid: Int32, layer: Int, bounds: CGRect, alpha: Double) {
+    public init(pid: Int32, layer: Int, bounds: CGRect, alpha: Double, number: Int) {
         self.pid = pid
         self.layer = layer
         self.bounds = bounds
         self.alpha = alpha
+        self.number = number
     }
 }
 

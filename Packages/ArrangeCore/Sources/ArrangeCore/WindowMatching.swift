@@ -8,13 +8,15 @@ public struct LiveWindow: Equatable, Sendable {
     public let title: String
     public let indexInApp: Int
     public let isMinimized: Bool
+    public let windowNumber: Int?
 
-    public init(id: Int, bundleID: String, title: String, indexInApp: Int, isMinimized: Bool) {
+    public init(id: Int, bundleID: String, title: String, indexInApp: Int, isMinimized: Bool, windowNumber: Int? = nil) {
         self.id = id
         self.bundleID = bundleID
         self.title = title
         self.indexInApp = indexInApp
         self.isMinimized = isMinimized
+        self.windowNumber = windowNumber
     }
 }
 
@@ -41,8 +43,9 @@ public struct WindowMatches: Equatable, Sendable {
     }
 }
 
-/// Pairs saved windows with live ones of the same app (spec §5.5): exact title first, then a
-/// close title, then the order of the app's windows. Each live window is used at most once;
+/// Pairs saved windows with live ones of the same app (spec §5.5): the same window (by its
+/// window-server number) first, then exact title, then a close title, then the order of the
+/// app's windows. Each live window is used at most once;
 /// live windows left over are not touched.
 public func matchWindows(saved: [SavedWindow], live: [LiveWindow]) -> WindowMatches {
     var pairs: [Int: Int] = [:]   // saved index → live id
@@ -55,6 +58,14 @@ public func matchWindows(saved: [SavedWindow], live: [LiveWindow]) -> WindowMatc
     func pair(_ savedIndex: Int, _ window: LiveWindow) {
         pairs[savedIndex] = window.id
         used.insert(window.id)
+    }
+
+    // 0. Same window: the window server's number, while the app has kept running.
+    for (index, window) in saved.enumerated() {
+        guard let number = window.windowNumber else { continue }
+        if let found = unused(for: window).first(where: { $0.windowNumber == number }) {
+            pair(index, found)
+        }
     }
 
     // 1. Exact title.

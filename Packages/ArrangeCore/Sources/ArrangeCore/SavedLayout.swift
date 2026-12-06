@@ -28,9 +28,12 @@ public struct SavedWindow: Codable, Equatable, Sendable {
     /// The frame in global top-left points, kept for reference and bug reports.
     public let absoluteFrame: CGRect
     public let isMinimized: Bool
+    /// The window server's number at save time, when it could be told apart from the app's
+    /// other windows. Identifies the window exactly for as long as the app keeps running.
+    public let windowNumber: Int?
 
     public init(bundleID: String, appName: String, title: String, indexInApp: Int, screenID: String,
-                relativeFrame: CGRect, absoluteFrame: CGRect, isMinimized: Bool) {
+                relativeFrame: CGRect, absoluteFrame: CGRect, isMinimized: Bool, windowNumber: Int? = nil) {
         self.bundleID = bundleID
         self.appName = appName
         self.title = title
@@ -39,6 +42,7 @@ public struct SavedWindow: Codable, Equatable, Sendable {
         self.relativeFrame = relativeFrame
         self.absoluteFrame = absoluteFrame
         self.isMinimized = isMinimized
+        self.windowNumber = windowNumber
     }
 }
 

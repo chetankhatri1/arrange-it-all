@@ -52,3 +52,13 @@ private let sample = SavedLayout(
     guard case let .recovered(backup) = try SavedLayoutStore(directory: dir).load() else { Issue.record("expected recovery"); return }
     #expect(try Data(contentsOf: backup) == bytes)
 }
+
+@Test func layoutSavedBeforeWindowNumbersStillLoads() throws {   // the owner's Test1 file predates windowNumber
+    let dir = tempDir()
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let json = #"{"schemaVersion":1,"layouts":[{"id":"11111111-1111-1111-1111-111111111111","name":"Old","createdAt":"2026-12-05T13:57:00Z","screens":[],"windows":[{"bundleID":"com.apple.Terminal","appName":"Terminal","title":"zsh","indexInApp":0,"screenID":"mbp","relativeFrame":[[0.5,0],[0.5,1]],"absoluteFrame":[[900,39],[900,1130]],"isMinimized":false}]}]}"#
+    try Data(json.utf8).write(to: dir.appendingPathComponent("saved-layouts.json"))
+    guard case let .loaded(layouts) = try SavedLayoutStore(directory: dir).load() else { Issue.record("expected load"); return }
+    #expect(layouts.first?.windows.first?.windowNumber == nil)
+    #expect(layouts.first?.windows.first?.title == "zsh")
+}

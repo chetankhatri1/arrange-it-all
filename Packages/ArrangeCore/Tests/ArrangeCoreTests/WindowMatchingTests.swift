@@ -41,3 +41,13 @@ private func live(_ id: Int, _ app: String, _ title: String, _ index: Int) -> Li
                               live: [live(1, "a", "q3 report v2", 1), live(2, "a", "q3 report v2", 0)])
     #expect(result.matches == [WindowMatch(savedIndex: 0, liveID: 2)])
 }
+
+@Test func stackingOrderFlipMatchesByWindowNumber() {   // tabs changed in both windows, and the other one is in front now
+    let saved = [SavedWindow(bundleID: "chrome", appName: "Google Chrome", title: "Gmail", indexInApp: 0, screenID: "mbp",
+                             relativeFrame: .zero, absoluteFrame: .zero, isMinimized: false, windowNumber: 11),
+                 SavedWindow(bundleID: "chrome", appName: "Google Chrome", title: "Pull request 12", indexInApp: 1, screenID: "mbp",
+                             relativeFrame: .zero, absoluteFrame: .zero, isMinimized: false, windowNumber: 12)]
+    let live = [LiveWindow(id: 1, bundleID: "chrome", title: "Docs", indexInApp: 0, isMinimized: false, windowNumber: 12),
+                LiveWindow(id: 2, bundleID: "chrome", title: "YouTube", indexInApp: 1, isMinimized: false, windowNumber: 11)]
+    #expect(matchWindows(saved: saved, live: live).matches == [WindowMatch(savedIndex: 0, liveID: 2), WindowMatch(savedIndex: 1, liveID: 1)])
+}
