@@ -39,3 +39,19 @@ So the app can see the strip's sets and act on them through public Accessibility
 API), though these actions are undocumented and could change in a macOS update. Parked sets appear in
 the window server as thumbnails owned by both WindowManager and the real app; Accessibility still
 reports parked windows at their full frame (dump 1).
+
+## Stage Manager, second round (6 Dec 2026, 22:0x–22:2x)
+
+- **Strip entries name their windows.** Each strip `AXButton` has `AXWindowsIDs`, an array of window-server
+  numbers. They are the real app windows (checked: each ID's owner in `CGWindowListCopyWindowInfo` is the
+  app the entry shows, drawn as a thumbnail). So an entry can be tied to an app and to specific windows
+  without matching titles. Titles are unreliable: Chrome's window title can carry "– Memory usage – 1.1 GB –
+  Google Chrome" while the strip shows only the page title, shortened in the middle.
+- **The strip shows only a few recent sets** (5 at the time). Other parked windows on the desktop (a second
+  Obsidian window, two Grok Build windows) had no entry.
+- **A set can hold many windows**: 7 parked Chrome windows sat behind one entry.
+- **AXPress on an entry while the strip was tucked off-screen (x = −239) did nothing** for 3 s and returned
+  no error. Whether it works with the strip visible, and whether `activate()` or `AXRaise` bring a parked
+  app onto the stage, is still to be tested with the owner holding still on one desktop.
+- Accessibility does list only the current desktop's windows: the owner confirmed the 8 Chrome windows
+  were all on that desktop.
