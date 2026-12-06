@@ -80,15 +80,16 @@ enum WindowInventory {
                 unreadable.append(appInfo.name)
                 continue
             }
-            for (index, window) in list.enumerated() {
-                guard !window.isFullScreen, let frame = window.frame else { continue }
-                let minimized = window.isMinimized
-                guard isOnCurrentDesktop(frame, minimized: minimized, pid: app.processIdentifier, onScreen: onScreen),
-                      let screen = screenContaining(CGPoint(x: frame.midX, y: frame.midY), in: screens) ?? screens.first
-                else { continue }
-                windows.append(CapturedWindow(window: window, app: appInfo, bundleID: bundleID, title: window.title,
-                                              frame: frame, isMinimized: minimized, indexInApp: index, screen: screen,
-                                              windowNumber: minimized ? nil : windowNumber(for: frame, pid: app.processIdentifier, onScreen: onScreen)))
+            let readable = list.enumerated().compactMap { index, window -> (index: Int, window: AXWindow, frame: CGRect, minimized: Bool)? in
+                guard !window.isFullScreen, let frame = window.frame else { return nil }
+                return (index, window, frame, window.isMinimized)
+            }
+            let links = linkWindows(readable.map { ($0.frame, $0.minimized) }, pid: app.processIdentifier, onScreen: onScreen)
+            for (item, link) in zip(readable, links) where link.isShowing {
+                guard let screen = screenContaining(CGPoint(x: item.frame.midX, y: item.frame.midY), in: screens) ?? screens.first else { continue }
+                windows.append(CapturedWindow(window: item.window, app: appInfo, bundleID: bundleID, title: item.window.title,
+                                              frame: item.frame, isMinimized: item.minimized, indexInApp: item.index, screen: screen,
+                                              windowNumber: link.number))
             }
         }
         return Inventory(windows: windows, unreadableApps: unreadable)

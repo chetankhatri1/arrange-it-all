@@ -14,3 +14,9 @@ import ArrangeCore
     #expect(stripEntriesToStage(entryTitles: entries, appWindowTitles: apps) == [0])
     #expect(stripEntriesToStage(entryTitles: ["Ab…yz"], appWindowTitles: [["Abyz"]]) == [])   // too short to be that truncation
 }
+
+@Test func stripEntryMatchesTitleWithoutTheAppName() {   // the strip drops " - Google Chrome"
+    let entries = ["Notes", "FreeAgent : Settings", "Inbox (3) - Gm…ail.com"]
+    #expect(stripEntriesToStage(entryTitles: entries, appWindowTitles: [["FreeAgent : Settings - Google Chrome"]]) == [1])
+    #expect(stripEntriesToStage(entryTitles: entries, appWindowTitles: [["Inbox (3) - Gmail - me@mail.com - Google Chrome"]]) == [2])
+}

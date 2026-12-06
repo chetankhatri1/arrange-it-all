@@ -42,6 +42,7 @@ public enum LaunchFailure: Equatable, Sendable {
 public enum SkipReason: Equatable, Sendable {
     case notInstalled, noWindow
     case windowsNotFound(Int)
+    case stillInStrip(Int)
 }
 
 public struct SkippedApp: Equatable, Sendable {
@@ -100,13 +101,21 @@ public func appsWithVisibleWindows(_ windows: [OnScreenWindow], apps: [RunningAp
     }.map(\.pid))
 }
 
-/// What a full-switch restore will do (spec §5.5), from snapshots of the current state.
+/// What a restore will do (spec §5.5), from snapshots of the current state. `parked` holds
+/// live windows still in Stage Manager's strip: they are reported, not moved.
 public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [RunningAppInfo], live: [LiveWindow],
-                        visibleAppPIDs: Set<Int32>, launchFailures: [String: LaunchFailure]) -> RestorePlan {
+                        visibleAppPIDs: Set<Int32>, launchFailures: [String: LaunchFailure], parked: Set<Int> = []) -> RestorePlan {
     let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let result = matchWindows(saved: layout.windows, live: live)
 
-    let moves: [PlannedMove] = result.matches.compactMap { match in
+    // Windows still parked in Stage Manager's strip can't be placed; count them per app.
+    var inStrip: [String: Int] = [:]
+    let reachable = result.matches.filter { match in
+        guard parked.contains(match.liveID) else { return true }
+        inStrip[layout.windows[match.savedIndex].bundleID, default: 0] += 1
+        return false
+    }
+    let moves: [PlannedMove] = reachable.compactMap { match in
         let saved = layout.windows[match.savedIndex]
         guard let frame = restoreFrame(relative: saved.relativeFrame, savedScreenID: saved.screenID, screens: screens) else {
             return nil
@@ -135,7 +144,9 @@ public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [Runni
         case .noWindow?:
             skipped.append(SkippedApp(appName: window.appName, reason: .noWindow))
         case nil:
-            if let count = unmatchedCount[window.bundleID] {
+            if let count = inStrip[window.bundleID] {
+                skipped.append(SkippedApp(appName: window.appName, reason: .stillInStrip(count)))
+            } else if let count = unmatchedCount[window.bundleID] {
                 skipped.append(SkippedApp(appName: window.appName, reason: .windowsNotFound(count)))
             }
         }
@@ -153,6 +164,7 @@ public func restoreSummary(_ plan: RestorePlan, layoutName: String) -> String? {
         case .notInstalled: return "\(app.appName) isn't installed"
         case .noWindow: return "\(app.appName) didn't open a window"
         case .windowsNotFound(let count): return "\(app.appName): \(windows(count)) not found, maybe on another desktop"
+        case .stillInStrip(let count): return "\(app.appName): \(windows(count)) still in Stage Manager's strip"
         }
     }
     return "Restored \(layoutName): \(windows(plan.moves.count)), \(plan.skipped.count) skipped (\(details.joined(separator: "; ")))"

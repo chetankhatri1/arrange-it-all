@@ -56,10 +56,13 @@ final class LayoutRestorer {
 
         // 4. Plan. With Stage Manager on, first bring parked layout windows onto the stage,
         //    then look again: on stage, every window can be identified exactly.
-        var plan = makePlan(layout, snapshot, failures: failures, stageManager: stageManager)
-        if stageManager, await bringOntoStage(plan, snapshot) {
-            snapshot = gather(layoutBundles, stageManager: stageManager)
-            plan = makePlan(layout, snapshot, failures: failures, stageManager: stageManager)
+        var plan = makePlan(layout, snapshot, failures: failures, stageManager: stageManager, parked: [])
+        if stageManager {
+            if await bringOntoStage(plan, snapshot) {
+                snapshot = gather(layoutBundles, stageManager: stageManager)
+            }
+            // Windows still in the strip can't be placed; they are reported instead.
+            plan = makePlan(layout, snapshot, failures: failures, stageManager: stageManager, parked: snapshot.parked)
         }
 
         // 5. Move, one window at a time, letting other work run in between.
@@ -85,13 +88,13 @@ final class LayoutRestorer {
         return plan
     }
 
-    private func makePlan(_ layout: SavedLayout, _ snapshot: Snapshot, failures: [String: LaunchFailure], stageManager: Bool) -> RestorePlan {
+    private func makePlan(_ layout: SavedLayout, _ snapshot: Snapshot, failures: [String: LaunchFailure], stageManager: Bool, parked: Set<Int>) -> RestorePlan {
         let apps = WindowInventory.runningApps()
         let visible = stageManager
             ? []
             : appsWithVisibleWindows(snapshot.onScreen, apps: apps, selfPID: ProcessInfo.processInfo.processIdentifier)
         return planRestore(layout: layout, screens: ScreenReader.currentScreens(), apps: apps, live: snapshot.live,
-                           visibleAppPIDs: visible, launchFailures: failures)
+                           visibleAppPIDs: visible, launchFailures: failures, parked: parked)
     }
 
     /// The layout apps' windows on this desktop. Accessibility lists only the current
@@ -102,18 +105,17 @@ final class LayoutRestorer {
         for app in NSWorkspace.shared.runningApplications {
             guard let bundleID = app.bundleIdentifier, layoutBundles.contains(bundleID) else { continue }
             let pid = app.processIdentifier
-            for (index, window) in AXWindow.windows(ofPID: pid).enumerated() {
-                guard !window.isFullScreen, let frame = window.frame else { continue }
-                let minimized = window.isMinimized
-                let showing = isOnCurrentDesktop(frame, minimized: minimized, pid: pid, onScreen: snapshot.onScreen)
-                guard showing || stageManager else { continue }
+            let readable = AXWindow.windows(ofPID: pid).enumerated().compactMap { index, window -> (index: Int, window: AXWindow, frame: CGRect, minimized: Bool)? in
+                guard !window.isFullScreen, let frame = window.frame else { return nil }
+                return (index, window, frame, window.isMinimized)
+            }
+            let links = linkWindows(readable.map { ($0.frame, $0.minimized) }, pid: pid, onScreen: snapshot.onScreen)
+            for (item, link) in zip(readable, links) where link.isShowing || stageManager {
                 let id = snapshot.axWindows.count
-                if !showing { snapshot.parked.insert(id) }
-                snapshot.live.append(LiveWindow(
-                    id: id, bundleID: bundleID, title: window.title, indexInApp: index, isMinimized: minimized,
-                    windowNumber: minimized ? nil : windowNumber(for: frame, pid: pid, onScreen: snapshot.onScreen)
-                ))
-                snapshot.axWindows.append(window)
+                if !link.isShowing { snapshot.parked.insert(id) }
+                snapshot.live.append(LiveWindow(id: id, bundleID: bundleID, title: item.window.title, indexInApp: item.index,
+                                                isMinimized: item.minimized, windowNumber: link.number))
+                snapshot.axWindows.append(item.window)
             }
         }
         return snapshot
@@ -129,6 +131,7 @@ final class LayoutRestorer {
             apps.append(snapshot.live[id].bundleID)
         }
         guard !apps.isEmpty else { return false }
+        log.notice("Stage Manager: \(snapshot.parked.count) layout-app windows parked; bringing \(apps.count) apps onto the stage")
         var replaceStage = !movedIDs.contains { !snapshot.parked.contains($0) && !snapshot.live[$0].isMinimized }
         var brought = false
         for bundleID in apps {
@@ -138,9 +141,11 @@ final class LayoutRestorer {
                 continue   // already on stage with an earlier set, or not in the strip
             }
             if replaceStage {
+                log.notice("Stage Manager: bringing strip entry \(index) of \(entries.count) to the stage")
                 StageManager.bringToStage(entries[index])
                 replaceStage = false
             } else {
+                log.notice("Stage Manager: adding strip entry \(index) of \(entries.count) to the stage")
                 StageManager.addToStage(entries[index])
             }
             brought = true

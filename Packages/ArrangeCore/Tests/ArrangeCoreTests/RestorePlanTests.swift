@@ -77,3 +77,13 @@ private let apps = [
 @Test func appWithWindowsOnAnotherDesktopIsNotReopened() {
     #expect(appsToReopen(work, running: apps, live: [], withWindowsElsewhere: ["com.microsoft.VSCode"]) == ["com.google.Chrome"])
 }
+
+@Test func windowsLeftInTheStripAreReportedNotPlaced() {
+    let live = [LiveWindow(id: 1, bundleID: "com.google.Chrome", title: "Inbox", indexInApp: 0, isMinimized: false),
+                LiveWindow(id: 2, bundleID: "com.microsoft.VSCode", title: "arrange-it-all", indexInApp: 0, isMinimized: false)]
+    let plan = planRestore(layout: work, screens: [laptop], apps: apps, live: live, visibleAppPIDs: [],
+                           launchFailures: ["com.tinyspeck.slackmacgap": .notInstalled], parked: [1])
+    #expect(plan.moves.map(\.liveID) == [2])
+    #expect(plan.skipped == [SkippedApp(appName: "Google Chrome", reason: .stillInStrip(1)), SkippedApp(appName: "Slack", reason: .notInstalled)])
+    #expect(restoreSummary(plan, layoutName: "Work") == "Restored Work: 1 window, 2 skipped (Google Chrome: 1 window still in Stage Manager's strip; Slack isn't installed)")
+}
