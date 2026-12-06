@@ -69,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowDump.write()
             WindowInventory.logInventory()
         }
+        // Debug experiment on Stage Manager's strip: ARRANGE_IT_ALL_STAGE_PROBE=look | press:<n> | add:<n>
+        if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_STAGE_PROBE"] {
+            Task { await StageProbe.run(spec) }
+        }
         // Lets the builder exercise saving without the window: saves every captured window.
         if let name = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SAVE_TEST"] {
             let inventory = WindowInventory.capture()

@@ -20,6 +20,20 @@ enum WindowDump {
         let size = element.size(kAXSizeAttribute).map { "\(Int($0.width))x\(Int($0.height))" } ?? "?"
         let indent = String(repeating: "  ", count: depth)
         lines.append("\(indent)\(element.string(kAXRoleAttribute) ?? "-") sub=\(element.string(kAXSubroleAttribute) ?? "-") title=\"\(element.string(kAXTitleAttribute) ?? "")\" desc=\"\(element.string(kAXDescriptionAttribute) ?? "")\" id=\(element.string("AXIdentifier") ?? "-") frame=\(origin) \(size) actions=[\(actions)]")
+        if element.string(kAXRoleAttribute) == kAXButtonRole {
+            var attributeNames: CFArray?
+            AXUIElementCopyAttributeNames(element, &attributeNames)
+            for name in (attributeNames as? [String]) ?? [] {
+                var value: CFTypeRef?
+                let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+                lines.append("\(indent)  · \(name) = \(error == .success ? summary(value) : "error \(error.rawValue)")")
+            }
+            var parameterized: CFArray?
+            AXUIElementCopyParameterizedAttributeNames(element, &parameterized)
+            if let names = parameterized as? [String], !names.isEmpty {
+                lines.append("\(indent)  · parameterized: \(names.joined(separator: ","))")
+            }
+        }
         guard depth < 8 else { return }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
@@ -27,6 +41,23 @@ enum WindowDump {
         for child in children.prefix(60) {
             describe(child, depth: depth + 1, into: &lines)
         }
+    }
+
+    /// A short description of an attribute value: elements by role and pid, arrays by count.
+    private static func summary(_ value: CFTypeRef?) -> String {
+        guard let value else { return "nil" }
+        if CFGetTypeID(value) == AXUIElementGetTypeID() {
+            let element = value as! AXUIElement
+            var pid: pid_t = 0
+            AXUIElementGetPid(element, &pid)
+            return "element(\(element.string(kAXRoleAttribute) ?? "-") sub=\(element.string(kAXSubroleAttribute) ?? "-") pid=\(pid) title.len=\(element.string(kAXTitleAttribute)?.count ?? -1))"
+        }
+        if let array = value as? [AnyObject] {
+            return "array(\(array.count)): " + array.prefix(10).map { summary($0) }.joined(separator: "; ")
+        }
+        if CFGetTypeID(value) == AXValueGetTypeID() { return "\(value)".replacingOccurrences(of: "\n", with: " ").prefix(80).description }
+        if let string = value as? String { return "string(len \(string.count))" }
+        return "\(value)".prefix(60).description
     }
 
     @discardableResult
