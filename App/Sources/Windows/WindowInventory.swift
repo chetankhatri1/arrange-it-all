@@ -14,6 +14,8 @@ struct CapturedWindow {
     let isMinimized: Bool
     let indexInApp: Int
     let screen: ScreenInfo
+    /// The window server's number, when the window could be linked to exactly one.
+    let windowNumber: Int?
 }
 
 struct Inventory {
@@ -31,35 +33,39 @@ enum WindowInventory {
     }
 
     static func onScreenWindows() -> [OnScreenWindow] {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        serverWindows([.optionOnScreenOnly, .excludeDesktopElements]).map(\.window)
+    }
+
+    /// Bundle IDs of regular apps with a real window that isn't showing here: on another
+    /// desktop (or otherwise off screen). Used to tell "closed" from "elsewhere".
+    static func bundlesWithWindowsElsewhere() -> Set<String> {
+        let offScreen = serverWindows([.optionAll, .excludeDesktopElements]).filter { !$0.isOnScreen }.map(\.window)
+        let apps = runningApps()
+        let pids = appsWithVisibleWindows(offScreen, apps: apps, selfPID: ProcessInfo.processInfo.processIdentifier)
+        return Set(apps.filter { pids.contains($0.pid) }.compactMap(\.bundleID))
+    }
+
+    private static func serverWindows(_ options: CGWindowListOption) -> [(window: OnScreenWindow, isOnScreen: Bool)] {
+        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { entry in
             guard let pid = (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let number = (entry[kCGWindowNumber as String] as? NSNumber)?.intValue,
                   let bounds = (entry[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
             else { return nil }
-            return OnScreenWindow(
+            let window = OnScreenWindow(
                 pid: pid,
                 layer: (entry[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0,
                 bounds: bounds,
-                alpha: (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+                alpha: (entry[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1,
+                number: number
             )
-        }
-    }
-
-    /// Accessibility lists a window whether or not it is showing; the window server only lists
-    /// the ones on the current desktop. A minimised window counts as here (it can be restored
-    /// from the Dock); any other window counts only if the window server shows a normal window
-    /// of the same app with the same bounds (within 2 pt on every edge).
-    static func isOnCurrentDesktop(_ frame: CGRect, minimized: Bool, pid: pid_t, onScreen: [OnScreenWindow]) -> Bool {
-        if minimized { return true }
-        return onScreen.contains { window in
-            window.pid == pid && window.layer == 0
-                && abs(window.bounds.minX - frame.minX) <= 2 && abs(window.bounds.minY - frame.minY) <= 2
-                && abs(window.bounds.maxX - frame.maxX) <= 2 && abs(window.bounds.maxY - frame.maxY) <= 2
+            return (window, (entry[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false)
         }
     }
 
     /// The windows on the current desktop plus minimised ones, for regular apps other than
-    /// this one. Full-screen windows and apps without a bundle ID are left out.
+    /// this one. Full-screen windows and apps without a bundle ID are left out. With Stage
+    /// Manager on, that is the windows on the stage: windows parked in the strip are left out.
     static func capture() -> Inventory {
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let screens = ScreenReader.currentScreens()
@@ -81,7 +87,8 @@ enum WindowInventory {
                       let screen = screenContaining(CGPoint(x: frame.midX, y: frame.midY), in: screens) ?? screens.first
                 else { continue }
                 windows.append(CapturedWindow(window: window, app: appInfo, bundleID: bundleID, title: window.title,
-                                              frame: frame, isMinimized: minimized, indexInApp: index, screen: screen))
+                                              frame: frame, isMinimized: minimized, indexInApp: index, screen: screen,
+                                              windowNumber: minimized ? nil : windowNumber(for: frame, pid: app.processIdentifier, onScreen: onScreen)))
             }
         }
         return Inventory(windows: windows, unreadableApps: unreadable)
@@ -101,10 +108,11 @@ enum WindowInventory {
     /// Debug: logs what Save Layout… would offer. Titles are logged as private.
     static func logInventory() {
         let inventory = capture()
+        log.notice("Inventory: Stage Manager on=\(StageManager.isOn), strip entries=\(StageManager.stripEntries().count), elsewhere=\(bundlesWithWindowsElsewhere().sorted().joined(separator: ","), privacy: .public)")
         log.notice("Inventory: \(inventory.windows.count) windows, unreadable apps: \(inventory.unreadableApps.joined(separator: ", "), privacy: .public)")
         for item in inventory.windows {
             let f = item.frame
-            log.notice("Inventory: \(item.app.name, privacy: .public) [\(item.indexInApp)] | \(item.title, privacy: .private) | \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)) | minimised=\(item.isMinimized) | screen=\(item.screen.id, privacy: .public)")
+            log.notice("Inventory: \(item.app.name, privacy: .public) [\(item.indexInApp)] | \(item.title, privacy: .private) | \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)) | minimised=\(item.isMinimized) | number=\(item.windowNumber.map(String.init) ?? "none", privacy: .public) | screen=\(item.screen.id.prefix(8), privacy: .public)")
         }
     }
     #endif

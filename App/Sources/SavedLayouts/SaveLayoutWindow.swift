@@ -27,6 +27,7 @@ final class SaveLayoutWindow: NSObject, NSWindowDelegate {
         let view = SaveLayoutView(
             groups: groups,
             unreadableApps: inventory.unreadableApps,
+            stageManagerOn: StageManager.isOn,
             onCancel: { [weak self] in self?.window?.close() },
             onSave: { [weak self] name, ids in
                 self?.save(name: name, windows: ids.sorted().map { captured[$0] }, screens: screens, library: library)

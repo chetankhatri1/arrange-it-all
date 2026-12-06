@@ -100,7 +100,8 @@ final class SavedLayoutLibrary {
                     screenID: window.screen.id,
                     relativeFrame: relativeFrame(of: window.frame, in: window.screen.visibleFrame),
                     absoluteFrame: window.frame,
-                    isMinimized: window.isMinimized
+                    isMinimized: window.isMinimized,
+                    windowNumber: window.windowNumber
                 )
             }
         )
