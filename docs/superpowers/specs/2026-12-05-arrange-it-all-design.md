@@ -44,7 +44,7 @@ The owner uses Dell Display and Peripheral Manager (DDPM) mostly for its window 
 - Monitor controls (brightness, inputs, webcam, KVM). These stay with DDPM.
 - Auto-tiling, Amethyst/yabai style. Windows stay where the user puts them.
 - Moving windows *between* desktops (Spaces). There is no public API for it; see §4.
-- Supporting Stage Manager. The app detects it and asks the user to turn it off.
+- ~~Supporting Stage Manager.~~ Changed 5–6 Dec 2026: the owner keeps Stage Manager on, so saved layouts work with it (see §5.5, "With Stage Manager on").
 - A Mac App Store release. The sandbox forbids the Accessibility control this app needs.
 
 **Anti-goals: failures even if it "works"**
@@ -188,6 +188,11 @@ Apps can be reopened, but Arrange It All cannot choose which document, project o
 
 **Triggers:** the menu-bar list, a per-layout shortcut, or a link to a monitor setup (§5.6).
 
+
+**With Stage Manager on** (owner decision, 6 Dec 2026):
+- Save lists the windows on the stage; windows parked in the strip are not offered.
+- Restore makes the layout the stage: it opens missing apps, brings the strip sets holding the layout's windows onto one stage (Accessibility actions on Stage Manager's strip: bring to stage, add to stage), and puts each window in place. Everything else stays in the strip. **Nothing is hidden.**
+- These strip actions are undocumented. If they stop working, restore still places the windows it can reach and reports the rest.
 ### 5.6 Automatic per-monitor-setup memory
 
 This feature fixes the owner's main pain. It is separate from named layouts.
@@ -230,7 +235,7 @@ A short guided window:
    - Explain in plain words why it's needed ("so Arrange It All can move and resize your windows").
    - A button opens the right System Settings pane.
    - The step ticks itself as soon as permission is granted (poll `AXIsProcessTrusted`).
-2. **Stage Manager.** If it's on, explain that it fights layouts, and offer to turn it off or open the right settings page. Do not change it silently.
+2. **Stage Manager.** Supported (owner decision, 6 Dec 2026). If it's on, explain in one line how saved layouts behave with it; don't offer to turn it off.
 3. **macOS's own edge tiling** (drag to edge, Option-drag). Same treatment as Stage Manager.
 4. **Other window tools.** If Rectangle is running, offer to quit it, and explain how to stop it starting at login. If DDPM is running, explain how to turn off its Easy Arrange, so DDPM can stay for monitor controls.
 5. **Start at login** (`SMAppService`).
@@ -279,7 +284,7 @@ Handle these explicitly:
 
 - **Licence:** MIT. Keep Rectangle's MIT notice for any borrowed code, and credit it in the README.
 - **GitHub:** the owner's repo `arrange-it-all`. The owner is making it public from the start. It contains:
-  - a README covering what it does, install (both ways), permissions, FAQ ("Why can't it move windows between desktops?", "Why does it ask about Stage Manager?") and screenshots;
+  - a README covering what it does, install (both ways), permissions, FAQ ("Why can't it move windows between desktops?", "How do saved layouts work with Stage Manager?") and screenshots;
   - CONTRIBUTING;
   - issue forms for bugs (macOS version, Arrange It All version, screens connected, steps) and ideas;
   - a code of conduct.
@@ -325,7 +330,7 @@ A throwaway spike of (1) on the owner's 43" screen is worth doing before committ
 - MIT licence;
 - no tracking;
 - macOS 14+;
-- not doing monitor controls, auto-tiling or Stage Manager support;
+- not doing monitor controls or auto-tiling; Stage Manager is supported for saved layouts;
 - the keyboard scheme in §5.4;
 - the Apple Developer ID decision is **deferred**;
 - the name "Arrange It All", with the repo public from the start;

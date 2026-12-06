@@ -27,8 +27,12 @@ arrangement back later.
   notice says what was skipped.
 - **Delete Saved Layout** removes one.
 
-Turn off Stage Manager while using saved layouts: with it on, windows parked at the side can't be told
-apart from visible ones. Apps that get opened reopen whatever documents or tabs they normally would.
+**With Stage Manager on**, saving lists the windows on your stage, and restoring makes the layout your
+stage again: its windows come out of the side strip onto one stage, each in its place, and everything
+else stays in the strip. Nothing is hidden.
+
+Apps that get opened reopen whatever documents or tabs they normally would. An app that's still running
+but has no window open is asked for a new one.
 
 Layouts are kept in `~/Library/Application Support/Arrange It All/saved-layouts.json`.
 
