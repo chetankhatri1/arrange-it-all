@@ -61,8 +61,9 @@ enum StageManager {
         }
     }
 
-    /// The entries as the restore plans with them: each window's owning pid, from the window server.
-    static func plannable(_ entries: [Entry]) -> [StripEntry] {
+    /// The entries as the restore plans with them: each window's owning pid, from the window
+    /// server, and with `screens`, the display each entry's strip is on.
+    static func plannable(_ entries: [Entry], screens: [ScreenInfo] = []) -> [StripEntry] {
         let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
         var owners: [Int: Int32] = [:]
         for window in all {
@@ -73,7 +74,7 @@ enum StageManager {
         }
         return entries.map { entry in
             let known = entry.windowIDs.filter { owners[$0] != nil }
-            return StripEntry(windowIDs: known, ownerPIDs: known.map { owners[$0]! })
+            return StripEntry(windowIDs: known, ownerPIDs: known.map { owners[$0]! }, displayID: display(of: entry, in: screens)?.id)
         }
     }
 
@@ -206,7 +207,7 @@ enum StageManager {
         guard let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type,
                                   mouseCursorPosition: point, mouseButton: .left) else { return }
         event.flags = shift ? .maskShift : []
-        event.post(tap: .cghidEventTap)
+        SyntheticInput.post(event)
     }
 
     private static func collect(_ element: AXUIElement, identifier: String, depth: Int, into found: inout [AXUIElement]) {

@@ -18,6 +18,19 @@ struct CapturedWindow {
     let windowNumber: Int?
     /// Parked in Stage Manager's strip rather than on a stage.
     let inStrip: Bool
+    /// Its desktop's position on its screen, from the left, when saved from all desktops: for a
+    /// window on every desktop, the first one it was seen on.
+    var desktop: Int? = nil
+    /// Seen on more than one desktop: shown on every desktop ("Assign To: All Desktops").
+    var onEveryDesktop = false
+}
+
+/// What "Save All Desktops…" found.
+struct AllDesktopsCapture {
+    let inventory: Inventory
+    /// Per screen, the desktops found; nil when the sweep finished and every screen had one desktop.
+    let desktops: [SavedScreenDesktops]?
+    let sweep: DesktopSweeper.Result
 }
 
 struct Inventory {
@@ -86,6 +99,36 @@ enum WindowInventory {
     /// this one. Full-screen windows and apps without a bundle ID are left out. With Stage
     /// Manager on, windows that aren't showing are included too, marked `inStrip`: windows parked
     /// in the strip, and also the windows of hidden apps, which can't be told apart from them.
+    /// Captures every desktop of every screen: steps through them (the screens slide), keeping on
+    /// each what `capture()` finds on the screen being swept, and returns each screen to where it was.
+    static func captureAllDesktops() async -> AllDesktopsCapture {
+        let screens = ScreenReader.currentScreens()
+        var windows: [CapturedWindow] = []
+        var unreadable: [String] = []
+        let sweep = await DesktopSweeper.sweep(screens: screens) { screen, position in
+            let inventory = capture()
+            for var window in inventory.windows where window.screen.id == screen.id {
+                window.desktop = position
+                windows.append(window)
+            }
+            for name in inventory.unreadableApps where !unreadable.contains(name) { unreadable.append(name) }
+            return true
+        }
+        let everywhere = seenMoreThanOnce(windows.map(\.windowNumber))
+        windows = firstSightings(windows.map(\.windowNumber)).map { windows[$0] }
+        for index in windows.indices {
+            windows[index].onEveryDesktop = windows[index].windowNumber.map(everywhere.contains) ?? false
+        }
+        let oneDesktopEach = sweep.stopped == nil && sweep.screens.allSatisfy { $0.count <= 1 }
+        if oneDesktopEach {
+            for index in windows.indices { windows[index].desktop = nil }
+        }
+        let desktops = oneDesktopEach ? nil : sweep.screens.map {
+            SavedScreenDesktops(screenID: $0.screenID, count: $0.count, reached: $0.visited)
+        }
+        return AllDesktopsCapture(inventory: Inventory(windows: windows, unreadableApps: unreadable), desktops: desktops, sweep: sweep)
+    }
+
     static func capture() -> Inventory {
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let screens = ScreenReader.currentScreens()

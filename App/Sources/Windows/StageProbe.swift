@@ -104,6 +104,22 @@ enum StageProbe {
                 log.notice("Probe \(verb)\(name.isEmpty ? "" : " pointer on screen \(name)"): notifications at \(notes.withLock { $0 }) ms; windows changed at \(changedAt.map { "\($0) ms" } ?? "never"); visible \(visible.sorted())")
                 continue
             }
+            if verb == "watch" {
+                // Does the user-input watch see posted events, and tell the app's marked ones apart?
+                // Posts a marked, then an unmarked, pointer move to where the pointer already is.
+                let watch = SyntheticInput.Watch(matching: [.mouseMoved])
+                let at = CGEvent(source: nil)?.location ?? .zero
+                if let marked = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left) {
+                    SyntheticInput.post(marked)
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+                let afterMarked = watch.userActed
+                CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+                try? await Task.sleep(for: .milliseconds(300))
+                log.notice("Probe watch: after marked move userActed=\(afterMarked); after unmarked move userActed=\(watch.userActed)")
+                watch.stop()
+                continue
+            }
             if verb == "restore" {
                 log.notice("Probe restore \(name): \(await restore?(name) ?? "no restore hook")")
                 continue

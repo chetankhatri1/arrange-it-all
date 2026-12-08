@@ -57,3 +57,27 @@ Write ✅ or ❌ next to each, with a note for anything odd.
   was kept; a `saved-layouts.unreadable-….json` file exists; saving a new layout works.
 - [ ] **15. Idle.** Run `top -l 2 -s 3 -stats command,cpu,mem | grep "Arrange It All"`. The second sample
   shows CPU 0.0–0.3% and MEM under 50M.
+
+### All desktops
+
+- [ ] **16. Save All Desktops. [SM on]** On the 43" with its four desktops, from desktop 3, choose Save
+  All Desktops… and keep your hands off. The screens slide through every desktop and come back to
+  desktop 3, with the pointer where it was. The window lists "DELL U4323QE · Desktop 1–4" and the
+  laptop's desktop, each with its windows; a desktop with no windows isn't listed. Save it as "All".
+  Note how the slide feels: too fast, too slow, too jarring?
+- [ ] **17. Restore from another desktop.** Go to desktop 2. Move a window a little on desktop 2 and
+  one on desktop 4, then choose "All". Every desktop is put back, you end on desktop 2, and no notice
+  appears.
+- [ ] **18. Hands-off mid-sweep.** Choose "All" and, as the screens start sliding, do one of these (one
+  per run): move the mouse; click once on an empty part of a window's title bar; press Escape. Each time
+  the sliding stops at once and stays where it is, nothing else moves, and a notice says it stopped
+  because the mouse or keyboard was used. (Only the mouse move has been tested by the builder: a real
+  click or key press during a sweep hasn't.) Go back to your desktop with ⌃← / ⌃→.
+- [ ] **19. Laptop undocked.** On the laptop alone, with two or more desktops, Save All Desktops… and
+  restore from another desktop: as items 16 and 17.
+- [ ] **20. Shortcuts off.** Turn off "Move left a space" and "Move right a space" (System Settings →
+  Keyboard → Keyboard Shortcuts → Mission Control) and choose Save All Desktops…: nothing slides, and the
+  window says "Only this desktop was found…". Turn them back on.
+- [ ] **21. Hiding across desktops. [SM off]** With a layout from item 16 saved while Stage Manager was
+  off, open an app that isn't in it on desktop 2 and restore: that app is hidden; apps in the layout on
+  any desktop are not. Stop a restore with the mouse: nothing is hidden.

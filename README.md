@@ -41,6 +41,22 @@ under the pointer.
 Apps that get opened reopen whatever documents or tabs they normally would. An app that's still running
 but has no window open is asked for a new one.
 
+**Save All Desktops…** saves every desktop on every screen in one go. The screens slide through their
+desktops, about a second each, and come back to where you were; the Save window then lists the windows
+by screen and desktop ("DELL U4323QE · Desktop 2"). Choosing a layout saved this way restores every
+desktop it covers the same way: each desktop gets its windows back (and, with Stage Manager on, its own
+stage), then each screen goes back to the desktop you started on.
+
+- Keep your hands off the mouse and keyboard while the screens slide (about 15 seconds for five
+  desktops). Moving the mouse, clicking or typing stops it at once: Save then lists what it reached, and
+  a restore says it stopped and hides nothing.
+- It steps through desktops with Mission Control's "Move left a space" and "Move right a space"
+  shortcuts (⌃← and ⌃→), which are on unless you've turned them off (System Settings → Keyboard →
+  Keyboard Shortcuts → Mission Control). If they're off, Save says it found only this desktop.
+- Windows are arranged on the desktop they're on now. macOS gives apps no way to move a window to
+  another desktop, so a window that has changed desktop is arranged where it is, and the notice says so.
+  Desktops are recognised by their windows, so it doesn't matter if macOS has reordered them.
+
 Layouts are kept in `~/Library/Application Support/Arrange It All/saved-layouts.json`.
 
 **Dropping a window sometimes doesn't snap.** If macOS's own tiling is on (System Settings → Desktop &
@@ -49,6 +65,11 @@ tiled makes macOS put back its old size mid-drag. Turn macOS's tiling off and us
 
 **Why do hidden apps disappear from my other desktops too?** Hiding is per app in macOS, so an app
 hidden by a restore is hidden on every desktop. Click its Dock icon to bring it back.
+
+**Why did my screens slide through their desktops?** That's Save All Desktops…, or restoring a layout
+saved with it. macOS lets apps see only the windows on the desktop that's showing, so Arrange It All
+visits each desktop in turn, the way you would with ⌃← and ⌃→, and then goes back. Save Layout… saves
+just the desktop you're on and doesn't move anything.
 
 ## Build from source
 

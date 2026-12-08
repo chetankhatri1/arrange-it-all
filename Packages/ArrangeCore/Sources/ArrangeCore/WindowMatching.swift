@@ -52,7 +52,14 @@ public struct WindowMatches: Equatable, Sendable {
 /// belongs to its app can only be that window, so live windows with a different known number are
 /// ruled out for it. A saved number that no longer exists, or now belongs to another app (numbers
 /// start again after a restart), rules nothing out.
-public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbers: [Int: String] = [:]) -> WindowMatches {
+///
+/// `considered`: the saved indices to try at all (nil: all); the others are neither matched nor
+/// listed as unmatched. `indexOrderOnly`: the considered indices the last pass, index order, may
+/// pair (nil: all of them; empty: none). Restoring across desktops uses both: number and title
+/// matches stand across desktops, index order only within one.
+public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbers: [Int: String] = [:],
+                         considered: Set<Int>? = nil, indexOrderOnly: Set<Int>? = nil) -> WindowMatches {
+    let candidates = saved.indices.filter { considered?.contains($0) ?? true }
     var pairs: [Int: Int] = [:]   // saved index → live id
     var used = Set<Int>()         // live ids
 
@@ -70,7 +77,8 @@ public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbe
     }
 
     // 0. Same window: the window server's number, while the app has kept running.
-    for (index, window) in saved.enumerated() {
+    for index in candidates {
+        let window = saved[index]
         guard let number = window.windowNumber else { continue }
         if let found = unused(for: window).first(where: { $0.windowNumber == number }) {
             pair(index, found)
@@ -78,14 +86,16 @@ public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbe
     }
 
     // 1. Exact title.
-    for (index, window) in saved.enumerated() where pairs[index] == nil {
+    for index in candidates where pairs[index] == nil {
+        let window = saved[index]
         if let found = unused(for: window).first(where: { $0.title == window.title }) {
             pair(index, found)
         }
     }
 
     // 2. Close title: word overlap of at least half, after removing the app-name suffix.
-    for (index, window) in saved.enumerated() where pairs[index] == nil {
+    for index in candidates where pairs[index] == nil {
+        let window = saved[index]
         let savedWords = titleWords(window.title, appName: window.appName)
         var best: (window: LiveWindow, score: Double)?
         for candidate in unused(for: window) {   // ascending index, so ">" keeps the lowest on ties
@@ -98,7 +108,8 @@ public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbe
     }
 
     // 3. Index order, per app.
-    let remainingByApp = Dictionary(grouping: saved.indices.filter { pairs[$0] == nil }) { saved[$0].bundleID }
+    let ordered = candidates.filter { pairs[$0] == nil && (indexOrderOnly?.contains($0) ?? true) }
+    let remainingByApp = Dictionary(grouping: ordered) { saved[$0].bundleID }
     for (_, indices) in remainingByApp {
         let ordered = indices.sorted { (saved[$0].indexInApp, $0) < (saved[$1].indexInApp, $1) }
         for savedIndex in ordered {
@@ -107,7 +118,7 @@ public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbe
     }
 
     let matches = pairs.keys.sorted().map { WindowMatch(savedIndex: $0, liveID: pairs[$0]!) }
-    let unmatched = saved.indices.filter { pairs[$0] == nil }
+    let unmatched = candidates.filter { pairs[$0] == nil }
     return WindowMatches(matches: matches, unmatchedSaved: unmatched)
 }
 

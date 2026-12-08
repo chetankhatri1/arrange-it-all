@@ -97,3 +97,27 @@ Other facts:
 - Other apps' overlays: ChatGPT keeps a transparent full-screen window at layer 3 over the laptop, and
   OpenBot a 614×50 bar at layer 25 at the top centre of each display. Accessibility hit-testing does
   not see them; the window list does.
+
+## Desktops (8 Dec 2026, laptop + Dell U4323QE, Stage Manager on)
+
+For saving and restoring across all desktops (`2026-12-08-all-desktops-design.md`).
+
+- **Switching.** ⌃← / ⌃→ posted by the app (key codes 123/124, flags control + fn + numeric pad, to the
+  HID tap) switch the desktop of the screen under the pointer. The new desktop's windows show 0.25–0.55 s
+  after the key (once 0.9 s); `NSWorkspace.activeSpaceDidChangeNotification` follows at 0.6–0.9 s. At the
+  first or last desktop nothing changes and no notification comes. Once, right after the app relaunched,
+  the first switch bounced straight back.
+- **The app's own keys look like the user's to `CGEventSource.secondsSinceLastEventType`.** The window
+  server records the app's posted keyDown 0.37–0.46 s *before* it was sent, and only 100–400 ms later;
+  the HID-system and session counters agree, so neither leaves the app's keys out. Event timestamps at
+  creation are current (in mach ticks), so the drift is the server's. The sweep instead marks its events
+  (`eventSourceUserData`) and watches with NSEvent monitors: they see marked and unmarked pointer moves
+  and clicks and tell them apart, but never see the app's ⌃← / ⌃→ (macOS takes them as a shortcut first).
+- **A strip click inside a sweep** brought a parked set back on the laptop without any Space-change
+  notification, so Stage Manager work during a visit doesn't look like a desktop jump.
+- **Timings.** Visiting every desktop (43": 4, laptop: 1) and returning took 12.9 s; Save All Desktops
+  about the same; restoring 22 windows over the five desktops, with one strip click, about 14 s. A
+  one-desktop screen costs about 3 s (two 1.5 s waits for a change that doesn't come).
+- **Desktops change.** Between the morning and the afternoon the 43"'s desktop 1 went from empty to four
+  Chrome windows and desktop 4 from Hermes and Telegram to Teams (rearranging by recent use is on), which
+  is why restore recognises desktops by their windows rather than their position.

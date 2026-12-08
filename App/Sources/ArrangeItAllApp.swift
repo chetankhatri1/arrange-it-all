@@ -73,8 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_STAGE_PROBE"] {
             StageProbe.restore = { [weak self] name in
                 guard let self, let layout = self.library.layout(named: name) else { return "no layout named \(name)" }
-                guard let plan = await self.restorer.restore(layout) else { return "restore returned nothing" }
-                return restoreSummary(plan, layoutName: layout.name) ?? "restored \(layout.name): everything placed"
+                guard let result = await self.restorer.restore(layout) else { return "restore returned nothing" }
+                return self.noticeText(result, layoutName: layout.name) ?? "restored \(layout.name): everything placed"
             }
             Task { await StageProbe.run(spec) }
         }
@@ -110,10 +110,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await DragTest.run(spec)
             }
         }
-        // Opens the Save Layout window as the menu does, and closes it after 20 s: ARRANGE_IT_ALL_SHOW_SAVE=1
-        if ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SHOW_SAVE"] == "1" {
-            saveLayoutWindow.present(inventory: WindowInventory.capture(), screens: ScreenReader.currentScreens(), library: library)
+        // Opens the Save window as the menu does, logs what it shows, and closes it:
+        // ARRANGE_IT_ALL_SHOW_SAVE=1 for Save Layout…, =all for Save All Desktops… (sweeps first).
+        if let mode = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SHOW_SAVE"], mode == "1" || mode == "all" {
             Task { @MainActor [weak self] in
+                guard let self else { return }
+                if mode == "all" {
+                    try? await Task.sleep(for: .seconds(1))
+                    let capture = await WindowInventory.captureAllDesktops()
+                    self.saveLayoutWindow.present(inventory: capture.inventory, screens: ScreenReader.currentScreens(),
+                                                  library: self.library, allDesktops: capture)
+                } else {
+                    self.saveLayoutWindow.present(inventory: WindowInventory.capture(), screens: ScreenReader.currentScreens(), library: self.library)
+                }
                 try? await Task.sleep(for: .seconds(2))
                 // Headings and app names as they are; each checkbox as ☑/☐ (window titles left out).
                 var lines: [String] = []
@@ -133,9 +142,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 walk(AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier), depth: 0)
                 log.notice("Save window: \(lines.joined(separator: " | "), privacy: .public)")
                 try? await Task.sleep(for: .seconds(1))
-                self?.saveLayoutWindow.closeForTesting()
+                self.saveLayoutWindow.closeForTesting()
             }
         }
+
+        // Saves everything "Save All Desktops…" ticks at first (all but strip windows), from every
+        // desktop: ARRANGE_IT_ALL_SAVE_ALL_TEST=<name>
+        if let name = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SAVE_ALL_TEST"] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                let capture = await WindowInventory.captureAllDesktops()
+                guard let self else { return }
+                let chosen = capture.inventory.windows.filter { !$0.inStrip }
+                let existing = self.library.layout(named: name)
+                let layout = SavedLayoutLibrary.makeLayout(id: existing?.id ?? UUID(), name: name, windows: chosen,
+                                                           screens: ScreenReader.currentScreens(), desktops: capture.desktops)
+                do {
+                    try self.library.upsert(layout)
+                    log.notice("Save all test: saved \(layout.windows.count) windows, stopped=\(String(describing: capture.sweep.stopped), privacy: .public), desktops=\(String(describing: layout.desktops), privacy: .public)")
+                } catch {
+                    log.error("Save all test failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+
+        // Sweeps every desktop of every screen, logging what each shows: ARRANGE_IT_ALL_SWEEP_TEST=<ms>.
+        // With ms > 0 the pointer is nudged that long into the sweep, as if someone moved the mouse.
+        if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SWEEP_TEST"] {
+            let nudgeAfter = Int(spec).flatMap { $0 > 0 ? $0 : nil }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                if let nudgeAfter { Self.nudgePointer(after: nudgeAfter) }
+                let clock = ContinuousClock()
+                let started = clock.now
+                let result = await DesktopSweeper.sweep(screens: ScreenReader.currentScreens()) { screen, position in
+                    let apps = Set(WindowInventory.capture().windows.filter { !$0.inStrip && $0.screen.id == screen.id }.map(\.app.name)).sorted()
+                    log.notice("Sweep test: \(screen.id.prefix(8), privacy: .public) desktop \(position): \(apps, privacy: .public)")
+                    return true
+                }
+                let elapsed = clock.now - started
+                log.notice("Sweep test: done in \(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000) ms: \(String(describing: result), privacy: .public)")
+            }
+        }
+
         // Runs the menu's restore for a saved layout: ARRANGE_IT_ALL_RESTORE_TEST=<name>[|<ms>]; with <ms>,
         // the pointer is nudged that long into the restore, as if someone moved the mouse.
         if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_RESTORE_TEST"],
@@ -143,22 +192,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let nudgeAfter = spec.split(separator: "|").dropFirst().first.flatMap { Int($0) }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
-                if let nudgeAfter {
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(nudgeAfter))
-                        let at = CGEvent(source: nil)?.location ?? .zero
-                        let target = CGPoint(x: at.x + 60, y: at.y + 60)
-                        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?.post(tap: .cghidEventTap)
-                        log.notice("Restore test: nudged the pointer from \(Int(at.x)),\(Int(at.y)) to \(Int(target.x)),\(Int(target.y))")
-                    }
-                }
-                guard let self, let plan = await self.restorer.restore(layout) else { return }
+                if let nudgeAfter { Self.nudgePointer(after: nudgeAfter) }
+                guard let self, let result = await self.restorer.restore(layout) else { return }
                 log.notice("Restore test: done")
-                if let text = restoreSummary(plan, layoutName: layout.name) { self.showNotice(text) }
+                if let text = self.noticeText(result, layoutName: layout.name) { self.showNotice(text) }
             }
         }
         #endif
     }
+
+    #if DEBUG
+    /// Moves the pointer by +60,+60 after `ms`, as if someone moved the mouse.
+    private static func nudgePointer(after ms: Int) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(ms))
+            let at = CGEvent(source: nil)?.location ?? .zero
+            let target = CGPoint(x: at.x + 60, y: at.y + 60)
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?.post(tap: .cghidEventTap)
+            log.notice("Test: nudged the pointer from \(Int(at.x)),\(Int(at.y)) to \(Int(target.x)),\(Int(target.y))")
+        }
+    }
+    #endif
 
     /// The feature part of the menu: saved layouts, Save Layout…, Delete ▸, Pause.
     /// Shown only once the app may move windows; rebuilt whenever the library changes.
@@ -179,6 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let save = NSMenuItem(title: "Save Layout…", action: #selector(saveLayout), keyEquivalent: "")
         save.target = self
         items.append(save)
+        let saveAll = NSMenuItem(title: "Save All Desktops…", action: #selector(saveAllDesktops), keyEquivalent: "")
+        saveAll.target = self
+        items.append(saveAll)
 
         if !library.layouts.isEmpty {
             let submenu = NSMenu()
@@ -206,10 +263,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func restoreLayout(_ sender: NSMenuItem) {
         guard let layout = layout(for: sender) else { return }
         Task { @MainActor [weak self] in
-            guard let self, let plan = await self.restorer.restore(layout) else { return }
-            if let text = restoreSummary(plan, layoutName: layout.name) {
+            guard let self, let result = await self.restorer.restore(layout) else { return }
+            if let text = self.noticeText(result, layoutName: layout.name) {
                 self.showNotice(text)
             }
+        }
+    }
+
+    /// The notice after a restore: nil when everything was restored.
+    private func noticeText(_ result: LayoutRestorer.Result, layoutName: String) -> String? {
+        switch result {
+        case .oneDesktop(let plan): restoreSummary(plan, layoutName: layoutName)
+        case .allDesktops(let outcome): allDesktopsSummary(outcome, layoutName: layoutName, screenNames: ScreenReader.screenNames())
         }
     }
 
@@ -237,6 +302,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let inventory = WindowInventory.capture()
         let screens = ScreenReader.currentScreens()
         saveLayoutWindow.present(inventory: inventory, screens: screens, library: library)
+    }
+
+    /// Steps through every desktop of every screen (the screens slide, then come back), then opens
+    /// the Save window with what was found. Ignored while a sweep or a restore is running.
+    @objc private func saveAllDesktops() {
+        guard !DesktopSweeper.isRunning, !restorer.isRestoring else { return }
+        Task { @MainActor [weak self] in
+            let capture = await WindowInventory.captureAllDesktops()
+            guard let self else { return }
+            self.saveLayoutWindow.present(inventory: capture.inventory, screens: ScreenReader.currentScreens(), library: self.library,
+                                          allDesktops: capture)
+        }
     }
 
     private func showNotice(_ text: String) {
