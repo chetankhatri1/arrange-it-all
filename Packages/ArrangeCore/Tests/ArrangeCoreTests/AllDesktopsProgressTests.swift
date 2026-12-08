@@ -69,3 +69,47 @@ private func dellDesktops(_ count: Int) -> [SavedScreenDesktops] {
     #expect(run.progress.placed == [0, 1, 2, 3])
     #expect(run.elsewhere.isEmpty)
 }
+
+/// Review H1: a window on every desktop (saved with no desktop) after macOS rearranged the desktops.
+/// It gives no vote, is placed once and isn't reported.
+@Test func aWindowOnEveryDesktopIsPlacedOnceAndNotReported() {
+    let everywhere: Live = ("notes", "W", 100, 0)
+    let run = restore([saved("notes", "W", 100, desktop: nil),
+                       saved("cal", "Calendar", 200, desktop: 2),
+                       saved("term", "zsh", 300, desktop: 3),
+                       saved("teams", "Teams", 400, desktop: 4)],
+                      desktops: dellDesktops(4),
+                      visits: [("dell", 1, [everywhere, ("teams", "Teams", 400, 0)]), ("dell", 2, [everywhere, ("cal", "Calendar", 200, 0)]),
+                               ("dell", 3, [everywhere, ("term", "zsh", 300, 0)]), ("dell", 4, [everywhere])])
+    #expect(run.claims == [key("dell", 4), key("dell", 2), key("dell", 3), nil])
+    #expect(run.progress.placed == [0, 1, 2, 3])
+    #expect(run.elsewhere.isEmpty)
+    #expect(run.progress.missing(layout: run.layout, connected: ["dell"], counts: ["dell": 4]).isEmpty)
+}
+
+/// Review H1b: the desktop that held only the window on every desktop isn't reported gone.
+@Test func aDesktopWithOnlyAWindowOnEveryDesktopIsNotGone() {
+    let everywhere: Live = ("notes", "W", 100, 0)
+    let run = restore([saved("notes", "W", 100, desktop: nil),
+                       saved("cal", "Calendar", 200, desktop: 2),
+                       saved("term", "zsh", 300, desktop: 3), saved("term", "zsh 2", 301, desktop: 3, index: 1),
+                       saved("teams", "Teams", 400, desktop: 4)],
+                      desktops: dellDesktops(4),
+                      visits: [("dell", 1, [everywhere, ("term", "zsh", 300, 0), ("term", "zsh 2", 301, 1)]),
+                               ("dell", 2, [everywhere, ("cal", "Calendar", 200, 0)]),
+                               ("dell", 3, [everywhere]), ("dell", 4, [everywhere, ("teams", "Teams", 400, 0)])])
+    #expect(run.claims == [key("dell", 3), key("dell", 2), nil, key("dell", 4)])
+    #expect(run.elsewhere.isEmpty)
+    #expect(run.progress.missing(layout: run.layout, connected: ["dell"], counts: ["dell": 4]).isEmpty)
+}
+
+/// A window on every desktop whose app isn't running gets its app opened on the first desktop
+/// of its screen that the restore takes for a saved one.
+@Test func aWindowOnEveryDesktopIsWantedOnItsScreen() {
+    let layout = SavedLayout(id: UUID(), name: "All", createdAt: Date(timeIntervalSince1970: 0), screens: [],
+                             windows: [saved("notes", "W", 100, desktop: nil), saved("cal", "Calendar", 200, desktop: 2),
+                                       saved("term", "zsh", 300, desktop: 3), saved("finder", "Recents", 9, desktop: nil, screen: "mbp")],
+                             desktops: dellDesktops(3))
+    let progress = AllDesktopsProgress(layout: layout)
+    #expect(progress.wanted(layout: layout, claimed: key("dell", 2), screenID: "dell") == [0, 1])
+}

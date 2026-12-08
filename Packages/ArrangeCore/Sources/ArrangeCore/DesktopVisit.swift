@@ -90,7 +90,9 @@ public func planDesktopVisit(layout: SavedLayout, screenID: String, position: In
         let liveMinimized = liveByID[match.liveID]?.isMinimized ?? false
         moves.append(PlannedMove(liveID: match.liveID, frame: frame, unminimize: !saved.isMinimized && liveMinimized))
         placed.append(match.savedIndex)
-        if saved.desktopKey != claimed || target != saved.screenID {
+        // A window saved with no desktop in a layout saved from all desktops was on every desktop.
+        let otherDesktop = saved.desktopKey.map { $0 != claimed } ?? false
+        if otherDesktop || target != saved.screenID {
             elsewhere.append(match.savedIndex)
         }
     }

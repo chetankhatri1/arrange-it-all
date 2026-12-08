@@ -8,3 +8,13 @@ public func firstSightings(_ numbers: [Int?]) -> [Int] {
         return seen.insert(number).inserted
     }
 }
+
+/// The window numbers seen on more than one desktop: windows shown on every desktop.
+public func seenMoreThanOnce(_ numbers: [Int?]) -> Set<Int> {
+    var seen = Set<Int>()
+    var again = Set<Int>()
+    for number in numbers.compactMap({ $0 }) where !seen.insert(number).inserted {
+        again.insert(number)
+    }
+    return again
+}

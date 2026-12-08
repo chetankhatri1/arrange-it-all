@@ -103,7 +103,7 @@ final class SavedLayoutLibrary {
                     absoluteFrame: window.frame,
                     isMinimized: window.isMinimized,
                     windowNumber: window.windowNumber,
-                    desktop: window.desktop
+                    desktop: window.onEveryDesktop ? nil : window.desktop
                 )
             },
             desktops: desktops

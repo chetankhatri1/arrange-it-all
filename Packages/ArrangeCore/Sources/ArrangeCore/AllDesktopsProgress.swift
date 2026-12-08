@@ -32,6 +32,16 @@ public struct AllDesktopsProgress: Sendable {
                          existingNumbers: existingNumbers)
     }
 
+    /// The saved windows not yet placed that a visit taken to be `claimed` on `screenID` wants:
+    /// their apps are opened there if they have no window. Windows on every desktop of this
+    /// screen are wanted on each.
+    public func wanted(layout: SavedLayout, claimed: DesktopKey, screenID: String) -> [Int] {
+        layout.windows.indices.filter { index in
+            let window = layout.windows[index]
+            return !placed.contains(index) && (window.desktopKey == claimed || (window.desktop == nil && window.screenID == screenID))
+        }
+    }
+
     /// Records a visit once its moves are made.
     public mutating func record(_ visit: DesktopVisitPlan) {
         placed.formUnion(visit.placed)

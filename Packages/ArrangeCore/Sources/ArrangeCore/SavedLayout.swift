@@ -32,7 +32,8 @@ public struct SavedWindow: Codable, Equatable, Sendable {
     /// other windows. Identifies the window exactly for as long as the app keeps running.
     public let windowNumber: Int?
     /// The window's desktop at save time: its position on its screen, counted from the left
-    /// from 1. Nil for layouts saved from one desktop.
+    /// from 1. Nil for layouts saved from one desktop, and in a layout saved from all desktops
+    /// for a window shown on every desktop.
     public let desktop: Int?
 
     public init(bundleID: String, appName: String, title: String, indexInApp: Int, screenID: String,

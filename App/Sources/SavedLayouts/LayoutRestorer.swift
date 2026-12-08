@@ -117,7 +117,7 @@ final class LayoutRestorer {
             // Open the apps this desktop's saved windows need: not running, or running with no
             // window anywhere. Each app at most once per restore; it opens on this desktop.
             if let key = visit.claimed {
-                let wanted = layout.windows.indices.filter { !progress.placed.contains($0) && layout.windows[$0].desktopKey == key }
+                let wanted = progress.wanted(layout: layout, claimed: key, screenID: screen.id)
                 let here = SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens,
                                        windows: wanted.map { layout.windows[$0] })
                 let running = WindowInventory.runningApps()

@@ -18,8 +18,11 @@ struct CapturedWindow {
     let windowNumber: Int?
     /// Parked in Stage Manager's strip rather than on a stage.
     let inStrip: Bool
-    /// Its desktop's position on its screen, from the left, when saved from all desktops.
+    /// Its desktop's position on its screen, from the left, when saved from all desktops: for a
+    /// window on every desktop, the first one it was seen on.
     var desktop: Int? = nil
+    /// Seen on more than one desktop: shown on every desktop ("Assign To: All Desktops").
+    var onEveryDesktop = false
 }
 
 /// What "Save All Desktops…" found.
@@ -111,7 +114,11 @@ enum WindowInventory {
             for name in inventory.unreadableApps where !unreadable.contains(name) { unreadable.append(name) }
             return true
         }
+        let everywhere = seenMoreThanOnce(windows.map(\.windowNumber))
         windows = firstSightings(windows.map(\.windowNumber)).map { windows[$0] }
+        for index in windows.indices {
+            windows[index].onEveryDesktop = windows[index].windowNumber.map(everywhere.contains) ?? false
+        }
         let oneDesktopEach = sweep.stopped == nil && sweep.screens.allSatisfy { $0.count <= 1 }
         if oneDesktopEach {
             for index in windows.indices { windows[index].desktop = nil }
