@@ -1,0 +1,85 @@
+import CoreGraphics
+
+/// Which saved desktop a visited desktop is: the saved desktop of this screen that most of the
+/// windows matched here by number or title belong to (ties: the one at this position, then the
+/// lower), else the saved desktop at this position, if no other visit claimed them first.
+/// Pairing by position happens during the visit, as a desktop can't be revisited without a
+/// second sweep.
+public func claimDesktop(screenID: String, position: Int, strongMatches: [DesktopKey], unclaimed: Set<DesktopKey>) -> DesktopKey? {
+    var votes: [DesktopKey: Int] = [:]
+    for key in strongMatches where key.screenID == screenID && unclaimed.contains(key) {
+        votes[key, default: 0] += 1
+    }
+    let best = votes.max { a, b in
+        if a.value != b.value { return a.value < b.value }
+        if (a.key.number == position) != (b.key.number == position) { return b.key.number == position }
+        return a.key > b.key
+    }
+    if let best { return best.key }
+    let here = DesktopKey(screenID: screenID, number: position)
+    return unclaimed.contains(here) ? here : nil
+}
+
+/// What to do on one visited desktop of a restore across desktops.
+public struct DesktopVisitPlan: Equatable, Sendable {
+    /// The saved desktop this desktop was taken to be.
+    public let claimed: DesktopKey?
+    public let moves: [PlannedMove]
+    /// Saved indices of the windows moved.
+    public let placed: [Int]
+    /// Saved indices of moved windows found on another desktop or screen than when saved.
+    public let elsewhere: [Int]
+    /// Saved indices of matched windows parked in Stage Manager's strip: not moved.
+    public let inStrip: [Int]
+
+    public init(claimed: DesktopKey?, moves: [PlannedMove], placed: [Int], elsewhere: [Int], inStrip: [Int]) {
+        self.claimed = claimed
+        self.moves = moves
+        self.placed = placed
+        self.elsewhere = elsewhere
+        self.inStrip = inStrip
+    }
+}
+
+/// Plans one visited desktop (spec "Restore"): match the windows here by number and title against
+/// every saved window not yet placed, claim a saved desktop, then match by index order only among
+/// that desktop's windows. Windows are placed on the screen they're on: a window found on another
+/// connected screen than its saved one gets the same relative place there. `liveScreenIDs` maps
+/// a live window's id to the screen it is on now.
+public func planDesktopVisit(layout: SavedLayout, screenID: String, position: Int, screens: [ScreenInfo], live: [LiveWindow],
+                             liveScreenIDs: [Int: String], parked: Set<Int>, alreadyPlaced: Set<Int>,
+                             unclaimed: Set<DesktopKey>, existingNumbers: [Int: String]) -> DesktopVisitPlan {
+    let remaining = Set(layout.windows.indices).subtracting(alreadyPlaced)
+    let strong = matchWindows(saved: layout.windows, live: live, existingNumbers: existingNumbers,
+                              considered: remaining, indexOrderOnly: [])
+    let claimed = claimDesktop(screenID: screenID, position: position,
+                               strongMatches: strong.matches.compactMap { layout.windows[$0.savedIndex].desktopKey },
+                               unclaimed: unclaimed)
+    let ownWindows: Set<Int> = claimed.map { key in remaining.filter { layout.windows[$0].desktopKey == key } } ?? []
+    let result = matchWindows(saved: layout.windows, live: live, existingNumbers: existingNumbers,
+                              considered: remaining, indexOrderOnly: ownWindows)
+
+    let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let connected = Set(screens.map(\.id))
+    var moves: [PlannedMove] = []
+    var placed: [Int] = []
+    var elsewhere: [Int] = []
+    var inStrip: [Int] = []
+    for match in result.matches {
+        guard !parked.contains(match.liveID) else {
+            inStrip.append(match.savedIndex)
+            continue
+        }
+        let saved = layout.windows[match.savedIndex]
+        let liveScreen = liveScreenIDs[match.liveID].flatMap { connected.contains($0) ? $0 : nil }
+        let target = liveScreen ?? saved.screenID
+        guard let frame = restoreFrame(relative: saved.relativeFrame, savedScreenID: target, screens: screens) else { continue }
+        let liveMinimized = liveByID[match.liveID]?.isMinimized ?? false
+        moves.append(PlannedMove(liveID: match.liveID, frame: frame, unminimize: !saved.isMinimized && liveMinimized))
+        placed.append(match.savedIndex)
+        if saved.desktopKey != claimed || target != saved.screenID {
+            elsewhere.append(match.savedIndex)
+        }
+    }
+    return DesktopVisitPlan(claimed: claimed, moves: moves, placed: placed, elsewhere: elsewhere, inStrip: inStrip)
+}
