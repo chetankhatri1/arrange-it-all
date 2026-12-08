@@ -31,9 +31,12 @@ public struct SavedWindow: Codable, Equatable, Sendable {
     /// The window server's number at save time, when it could be told apart from the app's
     /// other windows. Identifies the window exactly for as long as the app keeps running.
     public let windowNumber: Int?
+    /// The window's desktop at save time: its position on its screen, counted from the left
+    /// from 1. Nil for layouts saved from one desktop.
+    public let desktop: Int?
 
     public init(bundleID: String, appName: String, title: String, indexInApp: Int, screenID: String,
-                relativeFrame: CGRect, absoluteFrame: CGRect, isMinimized: Bool, windowNumber: Int? = nil) {
+                relativeFrame: CGRect, absoluteFrame: CGRect, isMinimized: Bool, windowNumber: Int? = nil, desktop: Int? = nil) {
         self.bundleID = bundleID
         self.appName = appName
         self.title = title
@@ -43,6 +46,42 @@ public struct SavedWindow: Codable, Equatable, Sendable {
         self.absoluteFrame = absoluteFrame
         self.isMinimized = isMinimized
         self.windowNumber = windowNumber
+        self.desktop = desktop
+    }
+
+    /// The saved desktop this window was on, for layouts saved from all desktops.
+    public var desktopKey: DesktopKey? {
+        desktop.map { DesktopKey(screenID: screenID, number: $0) }
+    }
+}
+
+/// One desktop of one screen as saved: the screen's ID and the desktop's position from the left.
+public struct DesktopKey: Hashable, Sendable, Comparable {
+    public let screenID: String
+    public let number: Int
+
+    public init(screenID: String, number: Int) {
+        self.screenID = screenID
+        self.number = number
+    }
+
+    public static func < (lhs: DesktopKey, rhs: DesktopKey) -> Bool {
+        (lhs.screenID, lhs.number) < (rhs.screenID, rhs.number)
+    }
+}
+
+/// What a save from all desktops found on one screen.
+public struct SavedScreenDesktops: Codable, Equatable, Sendable {
+    public let screenID: String
+    /// How many desktops the screen had (the highest position seen, if the save was stopped).
+    public let count: Int
+    /// The positions the save visited, empty desktops included.
+    public let reached: [Int]
+
+    public init(screenID: String, count: Int, reached: [Int]) {
+        self.screenID = screenID
+        self.count = count
+        self.reached = reached
     }
 }
 
@@ -54,13 +93,17 @@ public struct SavedLayout: Codable, Equatable, Identifiable, Sendable {
     /// The screens the layout was made on.
     public let screens: [SavedScreen]
     public let windows: [SavedWindow]
+    /// Per screen, the desktops a save from all desktops found. Nil for one-desktop layouts.
+    public let desktops: [SavedScreenDesktops]?
 
-    public init(id: UUID, name: String, createdAt: Date, screens: [SavedScreen], windows: [SavedWindow]) {
+    public init(id: UUID, name: String, createdAt: Date, screens: [SavedScreen], windows: [SavedWindow],
+                desktops: [SavedScreenDesktops]? = nil) {
         self.id = id
         self.name = name
         self.createdAt = createdAt
         self.screens = screens
         self.windows = windows
+        self.desktops = desktops
     }
 }
 
@@ -72,7 +115,8 @@ public func withStaleWindowNumbersDropped(_ layout: SavedLayout, launchDates: [S
         guard let launched = launchDates[window.bundleID], launched > layout.createdAt, window.windowNumber != nil else { return window }
         return SavedWindow(bundleID: window.bundleID, appName: window.appName, title: window.title, indexInApp: window.indexInApp,
                            screenID: window.screenID, relativeFrame: window.relativeFrame, absoluteFrame: window.absoluteFrame,
-                           isMinimized: window.isMinimized, windowNumber: nil)
+                           isMinimized: window.isMinimized, windowNumber: nil, desktop: window.desktop)
     }
-    return SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens, windows: windows)
+    return SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens, windows: windows,
+                       desktops: layout.desktops)
 }
