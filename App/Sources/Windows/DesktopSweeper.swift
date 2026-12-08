@@ -73,8 +73,6 @@ enum DesktopSweeper {
 
     /// `jumped`: a desktop change came before the key, so the count of steps from home no
     /// longer says where the screen is.
-    private enum PressOutcome { case moved, edge, jumped, stopped(SweepStop) }
-
     @MainActor
     private final class Runner {
         let pointerHome = StageManager.pointerLocation()
@@ -127,38 +125,38 @@ enum DesktopSweeper {
 
             var machine = DesktopSweep()
             var step = machine.next(.start)
-            var offset = 0          // current position minus home
+            var offset = SweepOffset()
             var home = 0
             var visited: [Int] = []
-            /// `knowsWhere`: the steps counted from home still say where the screen is, so going
-            /// back by them is worth one try. Not after a desktop change the sweep didn't cause.
-            func stopped(_ reason: SweepStop, knowsWhere: Bool = true) async -> (ScreenResult?, SweepStop?) {
+            /// Going back by the steps counted is worth one try while they still say where the
+            /// screen is: not after a desktop change the sweep didn't cause.
+            func stopped(_ reason: SweepStop) async -> (ScreenResult?, SweepStop?) {
                 var reason = reason
-                if reason != .userTookOver, knowsWhere, offset != 0, await !returnHome(screen, offset: &offset) {
+                if reason != .userTookOver, offset.known, offset.steps != 0, await !returnHome(screen, offset: &offset) {
                     reason = .userTookOver
                 }
-                log.notice("Sweep: screen \(screen.id.prefix(8), privacy: .public) stopped (\(String(describing: reason), privacy: .public)) after visiting \(visited, privacy: .public), \(offset) from home")
+                log.notice("Sweep: screen \(screen.id.prefix(8), privacy: .public) stopped (\(String(describing: reason), privacy: .public)) after visiting \(visited, privacy: .public), \(offset.steps) from home")
                 return (ScreenResult(screenID: screen.id, count: visited.max() ?? 0, home: home, visited: visited), reason)
             }
             while true {
                 switch step {
                 case .press(let key):
-                    switch await press(key, on: screen) {
-                    case .moved:
-                        offset += key == .left ? -1 : 1
-                        step = machine.next(.moved)
-                    case .edge:
-                        step = machine.next(.edge)
-                    case .jumped:
-                        return await stopped(.unexpectedDesktopChange, knowsWhere: false)
-                    case .stopped(let reason):
-                        return await stopped(reason)
+                    let result = await press(key, on: screen)
+                    offset.record(result, key: key)
+                    switch result {
+                    case .moved: step = machine.next(.moved)
+                    case .edge: step = machine.next(.edge)
+                    case .jumped: return await stopped(.unexpectedDesktopChange)
+                    case .stopped(let reason): return await stopped(reason)
                     }
                 case .visit(let position):
-                    if visited.isEmpty { home = 1 - offset }
+                    if visited.isEmpty { home = 1 - offset.steps }
                     visited.append(position)
                     let carryOn = await visit(screen, position)
-                    if desktopChanged { return await stopped(.unexpectedDesktopChange, knowsWhere: false) }
+                    if desktopChanged {
+                        offset.lose()
+                        return await stopped(.unexpectedDesktopChange)
+                    }
                     guard carryOn else { return await stopped(.userTookOver) }
                     step = machine.next(.visited)
                 case .finished(let count, let home):
@@ -171,12 +169,14 @@ enum DesktopSweeper {
         }
 
         /// One try at getting back to the starting desktop after a stop. False if the user took over.
-        private func returnHome(_ screen: ScreenInfo, offset: inout Int) async -> Bool {
+        private func returnHome(_ screen: ScreenInfo, offset: inout SweepOffset) async -> Bool {
             expectedChanges = changeCount
-            let key: SweepKey = offset > 0 ? .left : .right
-            while offset != 0 {
-                switch await press(key, on: screen) {
-                case .moved: offset += key == .left ? -1 : 1
+            let key: SweepKey = offset.steps > 0 ? .left : .right
+            while offset.steps != 0 {
+                let result = await press(key, on: screen)
+                offset.record(result, key: key)
+                switch result {
+                case .moved: continue
                 case .stopped(.userTookOver): return false
                 case .edge, .jumped, .stopped: return true
                 }
@@ -187,7 +187,7 @@ enum DesktopSweeper {
         /// Presses ⌃← or ⌃→ with the pointer on `screen`, then waits: a Space change within 1.5 s
         /// that settles (the screen's windows unchanged for 300 ms) within 2 s of the key is a move;
         /// no change within 1.5 s is an edge.
-        private func press(_ key: SweepKey, on screen: ScreenInfo) async -> PressOutcome {
+        private func press(_ key: SweepKey, on screen: ScreenInfo) async -> PressResult {
             if userTookOver() { return .stopped(.userTookOver) }
             let before = changeCount
             guard before == expectedChanges else { return .jumped }

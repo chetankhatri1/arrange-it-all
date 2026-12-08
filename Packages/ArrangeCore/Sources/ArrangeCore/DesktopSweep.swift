@@ -91,3 +91,34 @@ public struct DesktopSweep: Sendable {
         return step
     }
 }
+
+/// How one press of ⌃← or ⌃→ turned out.
+public enum PressResult: Equatable, Sendable {
+    case moved, edge
+    /// The desktop changed before the key was pressed: something else switched it.
+    case jumped
+    case stopped(SweepStop)
+}
+
+/// How far a screen is from the desktop it started on, kept press by press so a stopped sweep
+/// can go back.
+public struct SweepOffset: Equatable, Sendable {
+    /// Desktops to the right of the start (negative: to the left).
+    public private(set) var steps = 0
+    /// False once the desktop changed in a way the sweep didn't cause: `steps` no longer says where it is.
+    public private(set) var known = true
+
+    public init() {}
+
+    public mutating func record(_ result: PressResult, key: SweepKey) {
+        switch result {
+        // A switch that didn't settle still happened: macOS announced it.
+        case .moved, .stopped(.didNotLand): steps += key == .left ? -1 : 1
+        case .jumped: known = false
+        case .edge, .stopped: break
+        }
+    }
+
+    /// The desktop changed during a visit, not by a key.
+    public mutating func lose() { known = false }
+}
