@@ -104,17 +104,21 @@ enum StageManager {
             post(.mouseMoved, at: point, shift: false)
             expected = point
         }
-        func userMoved() -> Bool {
+        // Someone else is using the mouse: the pointer isn't where this code left it, or (before
+        // our own mouseDown only) a button is down.
+        func userMoved(checkButtons: Bool = true) -> Bool {
             let now = pointer()
-            return abs(now.x - expected.x) > 2 || abs(now.y - expected.y) > 2 || NSEvent.pressedMouseButtons != 0
+            return abs(now.x - expected.x) > 2 || abs(now.y - expected.y) > 2
+                || (checkButtons && NSEvent.pressedMouseButtons != 0)
         }
         if userMoved() { return .pointerMoved }
         var postedShift = false
         defer {
-            // A Shift-click leaves Shift set in the system's event state (measured: a later click
-            // built from that state came out Shift-clicked), so always clear it.
+            // Synthetic events built from the system's event state have carried a Shift over
+            // (measured once, before flags were set explicitly), so clear Shift after a Shift-click.
             if postedShift { clearModifiers() }
-            if !userMoved() { post(.mouseMoved, at: home, shift: false) }
+            // Position only: the button state may not have caught up with our own mouseUp yet.
+            if !userMoved(checkButtons: false) { post(.mouseMoved, at: home, shift: false) }
         }
 
         let screens = ScreenReader.currentScreens()
