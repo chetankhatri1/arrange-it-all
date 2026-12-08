@@ -97,6 +97,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 log.error("Save test failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+        // Real title-bar drags through the drag picker: ARRANGE_IT_ALL_DRAG_TEST=<steps>, see DragTest
+        if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_DRAG_TEST"] {
+            DragTest.setPickerEnabled = { [weak self] in self?.dragCoordinator.isEnabled = $0 }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                await DragTest.run(spec)
+            }
+        }
+        // Opens the Save Layout window as the menu does, and closes it after 20 s: ARRANGE_IT_ALL_SHOW_SAVE=1
+        if ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SHOW_SAVE"] == "1" {
+            saveLayoutWindow.present(inventory: WindowInventory.capture(), screens: ScreenReader.currentScreens(), library: library)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                // Headings and app names as they are; each checkbox as ☑/☐ (window titles left out).
+                var lines: [String] = []
+                func walk(_ element: AXUIElement, depth: Int) {
+                    guard depth < 25 else { return }
+                    let role = element.string(kAXRoleAttribute) ?? ""
+                    if role == kAXStaticTextRole, let text = element.string(kAXValueAttribute) { lines.append(text) }
+                    if role == kAXCheckBoxRole {
+                        var value: CFTypeRef?
+                        AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)
+                        lines.append((value as? NSNumber)?.boolValue == true ? "  ☑" : "  ☐")
+                    }
+                    var children: CFTypeRef?
+                    AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+                    for child in (children as? [AXUIElement]) ?? [] { walk(child, depth: depth + 1) }
+                }
+                walk(AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier), depth: 0)
+                log.notice("Save window: \(lines.joined(separator: " | "), privacy: .public)")
+                try? await Task.sleep(for: .seconds(1))
+                self?.saveLayoutWindow.closeForTesting()
+            }
+        }
         // Runs the menu's restore for a saved layout: ARRANGE_IT_ALL_RESTORE_TEST=<name>
         if let name = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_RESTORE_TEST"], let layout = library.layout(named: name) {
             Task { @MainActor [weak self] in

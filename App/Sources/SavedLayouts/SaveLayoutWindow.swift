@@ -9,6 +9,10 @@ final class SaveLayoutWindow: NSObject, NSWindowDelegate {
 
     /// `inventory` and `screens` must be captured before this is called: showing the window
     /// activates this app, which changes focus and window order.
+    #if DEBUG
+    func closeForTesting() { window?.close() }
+    #endif
+
     func present(inventory: Inventory, screens: [ScreenInfo], library: SavedLayoutLibrary) {
         window?.close()
         let captured = inventory.windows

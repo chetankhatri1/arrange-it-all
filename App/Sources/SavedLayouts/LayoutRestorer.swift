@@ -104,7 +104,8 @@ final class LayoutRestorer {
             ? []
             : appsWithVisibleWindows(snapshot.onScreen, apps: apps, selfPID: ProcessInfo.processInfo.processIdentifier)
         return planRestore(layout: layout, screens: ScreenReader.currentScreens(), apps: apps, live: snapshot.live,
-                           visibleAppPIDs: visible, launchFailures: failures, parked: parked)
+                           visibleAppPIDs: visible, launchFailures: failures, parked: parked,
+                           existingNumbers: WindowInventory.allWindowNumbers())
     }
 
     /// The layout apps' windows on this desktop. Accessibility lists only the current
@@ -139,12 +140,18 @@ final class LayoutRestorer {
     private func buildStage(_ layout: SavedLayout, _ layoutBundles: Set<String>, failures: [String: LaunchFailure]) async -> Bool {
         let savedNumbers = Set(layout.windows.compactMap(\.windowNumber))
         // The planned windows that are parked, per pid, in layout order.
-        func parkedWanted() -> (snapshot: Snapshot, byPID: [(pid: Int32, parked: Int, showing: Int)], showingFrames: [CGRect]) {
+        func parkedWanted() -> (snapshot: Snapshot, byPID: [(pid: Int32, parked: Int, showing: Int)], showingFrames: [CGRect],
+                                parkedFrames: [(pid: Int32, frame: CGRect)]) {
             let snapshot = gather(layoutBundles, stageManager: true)
             let plan = makePlan(layout, snapshot, failures: failures, stageManager: true, parked: [])
             var byPID: [(pid: Int32, parked: Int, showing: Int)] = []
             let showingFrames = plan.moves.filter { !snapshot.parked.contains($0.liveID) && !$0.unminimize }
                 .compactMap { snapshot.axWindows[$0.liveID].frame }
+            // A parked window keeps its stage frame, which says which display's strip it is in.
+            let parkedFrames = plan.moves.filter { snapshot.parked.contains($0.liveID) }.compactMap { move -> (pid: Int32, frame: CGRect)? in
+                guard let pid = pid(of: snapshot.live[move.liveID].bundleID), let frame = snapshot.axWindows[move.liveID].frame else { return nil }
+                return (pid, frame)
+            }
             for move in plan.moves {
                 guard let pid = pid(of: snapshot.live[move.liveID].bundleID) else { continue }
                 let isParked = snapshot.parked.contains(move.liveID)
@@ -154,7 +161,7 @@ final class LayoutRestorer {
                     byPID.append((pid, isParked ? 1 : 0, isParked ? 0 : 1))
                 }
             }
-            return (snapshot, byPID, showingFrames)
+            return (snapshot, byPID, showingFrames, parkedFrames)
         }
         func showingCount(_ pid: Int32) -> Int {
             parkedWanted().byPID.first { $0.pid == pid }?.showing ?? 0
@@ -169,34 +176,44 @@ final class LayoutRestorer {
 
         var state = parkedWanted()
         guard state.byPID.contains(where: { $0.parked > 0 }) else { return false }
-        let layoutPIDs = Set(state.byPID.map(\.pid))
         var changed = false
 
-        // 1. No layout window on the stage of the display whose strip holds the layout's set:
-        //    bring that set back (each display has its own stage and strip).
+        // 1. Each display has its own stage and strip. On every display with layout windows
+        //    parked and none on its stage, bring back that strip's set holding most of them.
         let screens = ScreenReader.currentScreens()
-        let entries = StageManager.stripEntries()
-        let setIndex = setEntryToBringBack(entries: StageManager.plannable(entries), savedNumbers: savedNumbers, layoutPIDs: layoutPIDs)
-        let setDisplay = setIndex.flatMap { StageManager.display(of: entries[$0], in: screens) }
-        let onThatStage = state.showingFrames.contains { frame in
-            setDisplay.map { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? true
+        func centre(_ frame: CGRect) -> CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+        for screen in screens {
+            let parkedHere = state.parkedFrames.filter { screen.frame.contains(centre($0.frame)) }
+            guard !parkedHere.isEmpty, !state.showingFrames.contains(where: { screen.frame.contains(centre($0)) }) else { continue }
+            let entries = StageManager.stripEntries()
+            let here = entries.indices.filter { StageManager.display(of: entries[$0], in: screens)?.id == screen.id }
+            let plannable = StageManager.plannable(here.map { entries[$0] })
+            let onThisStage = { parkedWanted().showingFrames.contains { screen.frame.contains(centre($0)) } }
+            if let local = setEntryToBringBack(entries: plannable, savedNumbers: savedNumbers, layoutPIDs: Set(parkedHere.map(\.pid))) {
+                let outcome = await StageManager.click(entries[here[local]], shift: false)
+                log.notice("Stage Manager: clicked the layout's set on a display: \(String(describing: outcome), privacy: .public)")
+                if outcome == .pointerMoved || outcome == .wrongTarget { return changed }
+                if outcome == .clicked, await waitFor(onThisStage) { changed = true }
+            } else if let id = state.snapshot.parked.first(where: { id in
+                state.snapshot.axWindows[id].frame.map { screen.frame.contains(centre($0)) } ?? false
+                    && state.parkedFrames.contains { $0.frame == state.snapshot.axWindows[id].frame }
+            }) {
+                // The strip lists only a set's top three windows, so a big set can hide the
+                // layout's. Raising one of its windows brings that set back (measured).
+                AXUIElementPerformAction(state.snapshot.axWindows[id].element, kAXRaiseAction as CFString)
+                let came = await waitFor(onThisStage)
+                changed = changed || came
+                log.notice("Stage Manager: raised a parked layout window on a display: \(came ? "its set came back" : "no change", privacy: .public)")
+            }
+            state = parkedWanted()
         }
-        if !onThatStage {
-            if let index = setIndex {
-                let outcome = await StageManager.click(entries[index], shift: false)
-                log.notice("Stage Manager: clicked the layout's set: \(String(describing: outcome), privacy: .public)")
-                if outcome == .pointerMoved || outcome == .wrongTarget { return false }
-                if outcome == .clicked, await waitFor({ parkedWanted().byPID.contains { $0.showing > 0 } }) {
-                    changed = true
-                }
-            }
-            if !changed, state.showingFrames.isEmpty,
-               let first = state.byPID.first(where: { $0.parked > 0 }), let app = NSRunningApplication(processIdentifier: first.pid) {
-                // No entry, or the click didn't take: activating the app also makes its set the stage.
-                app.activate()
-                changed = await waitFor({ parkedWanted().byPID.contains { $0.showing > 0 } })
-                log.notice("Stage Manager: activated the first layout app: \(changed ? "on stage" : "no change", privacy: .public)")
-            }
+        // Nothing of the layout on any stage, and no set to click: activating the first app with
+        // windows parked also makes its set the stage.
+        if state.showingFrames.isEmpty, let first = state.byPID.first(where: { $0.parked > 0 }),
+           let app = NSRunningApplication(processIdentifier: first.pid) {
+            app.activate()
+            changed = await waitFor({ !parkedWanted().showingFrames.isEmpty }) || changed
+            log.notice("Stage Manager: activated the first layout app: \(changed ? "on stage" : "no change", privacy: .public)")
             state = parkedWanted()
         }
 
@@ -207,11 +224,17 @@ final class LayoutRestorer {
             var entries = StageManager.stripEntries()
             var index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries), savedNumbers: savedNumbers)
             if index == nil, next.showing == 0 {
-                // A parked window outside any set gets an entry of its own when raised. (With the
-                // app already on stage, raising would replace the stage instead, so not then.)
+                // Raising a parked window gives a window outside any set an entry of its own, and
+                // brings back a set the strip lists without it. (With the app already on stage,
+                // raising would replace the stage instead, so not then.)
                 if let id = state.snapshot.parked.first(where: { pid(of: state.snapshot.live[$0].bundleID) == next.pid }) {
                     AXUIElementPerformAction(state.snapshot.axWindows[id].element, kAXRaiseAction as CFString)
-                    try? await Task.sleep(for: .milliseconds(600))
+                    if await waitFor({ showingCount(next.pid) > 0 }) {
+                        log.notice("Stage Manager: raising a parked layout window brought it onto a stage")
+                        changed = true
+                        state = parkedWanted()
+                        continue
+                    }
                     entries = StageManager.stripEntries()
                     index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries), savedNumbers: savedNumbers)
                 }

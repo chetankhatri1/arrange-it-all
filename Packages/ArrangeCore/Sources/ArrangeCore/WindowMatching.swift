@@ -47,13 +47,21 @@ public struct WindowMatches: Equatable, Sendable {
 /// window-server number) first, then exact title, then a close title, then the order of the
 /// app's windows. Each live window is used at most once;
 /// live windows left over are not touched.
-public func matchWindows(saved: [SavedWindow], live: [LiveWindow]) -> WindowMatches {
+/// `existingNumbers`: every window number the window server lists now, parked windows included.
+/// A saved window whose number still exists can only be that window, so live windows with a
+/// different known number are ruled out for it; a saved number that no longer exists (the app
+/// restarted) rules nothing out.
+public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbers: Set<Int> = []) -> WindowMatches {
     var pairs: [Int: Int] = [:]   // saved index → live id
     var used = Set<Int>()         // live ids
 
     func unused(for window: SavedWindow) -> [LiveWindow] {
-        live.filter { $0.bundleID == window.bundleID && !used.contains($0.id) }
-            .sorted { $0.indexInApp < $1.indexInApp }
+        let stillExists = window.windowNumber.map(existingNumbers.contains) ?? false
+        return live.filter { candidate in
+            candidate.bundleID == window.bundleID && !used.contains(candidate.id)
+                && !(stillExists && candidate.windowNumber != nil && candidate.windowNumber != window.windowNumber)
+        }
+        .sorted { $0.indexInApp < $1.indexInApp }
     }
     func pair(_ savedIndex: Int, _ window: LiveWindow) {
         pairs[savedIndex] = window.id
@@ -92,8 +100,8 @@ public func matchWindows(saved: [SavedWindow], live: [LiveWindow]) -> WindowMatc
     let remainingByApp = Dictionary(grouping: saved.indices.filter { pairs[$0] == nil }) { saved[$0].bundleID }
     for (_, indices) in remainingByApp {
         let ordered = indices.sorted { (saved[$0].indexInApp, $0) < (saved[$1].indexInApp, $1) }
-        for (savedIndex, window) in zip(ordered, unused(for: saved[ordered[0]])) {
-            pair(savedIndex, window)
+        for savedIndex in ordered {
+            if let window = unused(for: saved[savedIndex]).first { pair(savedIndex, window) }
         }
     }
 

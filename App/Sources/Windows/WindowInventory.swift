@@ -34,6 +34,12 @@ enum WindowInventory {
         NSWorkspace.shared.runningApplications.map(info)
     }
 
+    /// Every window number the window server lists now, on any desktop, parked windows included.
+    static func allWindowNumbers() -> Set<Int> {
+        let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        return Set(all.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue })
+    }
+
     static func onScreenWindows() -> [OnScreenWindow] {
         serverWindows([.optionOnScreenOnly, .excludeDesktopElements]).map(\.window)
     }
