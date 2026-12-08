@@ -55,3 +55,25 @@ reports parked windows at their full frame (dump 1).
   app onto the stage, is still to be tested with the owner holding still on one desktop.
 - Accessibility does list only the current desktop's windows: the owner confirmed the 8 Chrome windows
   were all on that desktop.
+
+## Stage Manager, third round: which levers work (8 Dec 2026, owner away, laptop + Dell U4323QE)
+
+Probe: `ARRANGE_IT_ALL_STAGE_PROBE` (debug build), state logged every 200 ms for 2.5 s after each step.
+
+| Lever | Result |
+|---|---|
+| `AXPress` on a strip entry (strip tucked away or showing) | Nothing, even after 8 s. Returns success. |
+| `AXAddToStage` on a strip entry (strip showing) | Nothing. Returns success. |
+| `NSRunningApplication.activate()` | Works in ~0.8 s: the app's set **replaces** the stage on its display. |
+| `AXMain` on a parked window + `AXFrontmost` on its app | Same as activate: replaces the stage. |
+| `AXRaise` on a parked window | App with no strip entry: gets one, stays parked. App already on stage: that window replaces the stage. |
+| Setting `AXPosition` of a parked window | Nothing. |
+| Synthetic Shift-click (CGEvent) on the entry's thumbnail, strip showing | Works in ~0.6 s: that entry's front app **joins** the current stage. |
+| Same, strip tucked away (x = −239) | Works after sliding the pointer to the display's left edge in 8 pt steps and holding it there until the entry's AX frame is on screen (~0.3 s). A single jump to the edge did not reveal it. |
+
+Other facts:
+- Entries map to apps exactly through `AXWindowsIDs` → window-server owner pid; no title matching needed.
+- A set built by Shift-clicking goes back to the strip as **one** entry listing all its windows, and comes back whole.
+- Shift-clicking a multi-app entry added only its front app's windows; the rest stayed as their own entry.
+- Each display has its own stage; the strip with entries was on the laptop only (nothing parked on the Dell).
+- Activation took the laptop's stage only; the Dell's stage was untouched.

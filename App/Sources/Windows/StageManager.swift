@@ -22,18 +22,33 @@ enum StageManager {
         let element: AXUIElement
         /// The title of the set's front window, sometimes shortened in the middle with "…".
         let title: String
+        /// The window-server numbers of the set's windows (`AXWindowsIDs`), empty if unreadable.
+        let windowIDs: [Int]
+        /// Where the thumbnail is, in global top-left coordinates; off-screen while the strip is tucked away.
+        let frame: CGRect?
     }
 
+    /// Every strip's entries, across all displays (each display has its own stage and strip).
     static func stripEntries() -> [Entry] {
-        guard let manager = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").first,
-              let strip = find(AXUIElementCreateApplication(manager.processIdentifier), identifier: "sm.strip", depth: 0)
-        else {
-            log.notice("Stage Manager strip not found")
+        guard let manager = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.WindowManager").first else {
             return []
         }
-        return children(of: strip)
-            .filter { $0.string(kAXRoleAttribute) == kAXButtonRole }
-            .map { Entry(element: $0, title: $0.string(kAXTitleAttribute) ?? "") }
+        var strips: [AXUIElement] = []
+        collect(AXUIElementCreateApplication(manager.processIdentifier), identifier: "sm.strip", depth: 0, into: &strips)
+        if strips.isEmpty { log.notice("Stage Manager strip not found") }
+        return strips.flatMap { strip in
+            children(of: strip)
+                .filter { $0.string(kAXRoleAttribute) == kAXButtonRole }
+                .map { button in
+                    var value: CFTypeRef?
+                    AXUIElementCopyAttributeValue(button, "AXWindowsIDs" as CFString, &value)
+                    let ids = (value as? [NSNumber])?.map(\.intValue) ?? []
+                    let frame = button.point(kAXPositionAttribute).flatMap { origin in
+                        button.size(kAXSizeAttribute).map { CGRect(origin: origin, size: $0) }
+                    }
+                    return Entry(element: button, title: button.string(kAXTitleAttribute) ?? "", windowIDs: ids, frame: frame)
+                }
+        }
     }
 
     /// Makes this set the stage; the sets on stage now go to the strip.
@@ -53,13 +68,15 @@ enum StageManager {
         }
     }
 
-    private static func find(_ element: AXUIElement, identifier: String, depth: Int) -> AXUIElement? {
-        if element.string("AXIdentifier") == identifier { return element }
-        guard depth < 4 else { return nil }
-        for child in children(of: element) {
-            if let found = find(child, identifier: identifier, depth: depth + 1) { return found }
+    private static func collect(_ element: AXUIElement, identifier: String, depth: Int, into found: inout [AXUIElement]) {
+        if element.string("AXIdentifier") == identifier {
+            found.append(element)
+            return
         }
-        return nil
+        guard depth < 4 else { return }
+        for child in children(of: element) {
+            collect(child, identifier: identifier, depth: depth + 1, into: &found)
+        }
     }
 
     private static func children(of element: AXUIElement) -> [AXUIElement] {
