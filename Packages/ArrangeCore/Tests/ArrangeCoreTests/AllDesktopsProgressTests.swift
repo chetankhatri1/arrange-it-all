@@ -113,3 +113,18 @@ private func dellDesktops(_ count: Int) -> [SavedScreenDesktops] {
     let progress = AllDesktopsProgress(layout: layout)
     #expect(progress.wanted(layout: layout, claimed: key("dell", 2), screenID: "dell") == [0, 1])
 }
+
+/// Review H2: a desktop added since the save (or a full-screen app's space, whose window isn't
+/// listed) sits first. It takes saved desktop 1 by position, but the desktop holding desktop 1's
+/// windows takes it back by its votes, so nothing shifts; and only desktops recognised by their
+/// windows count as covered for hiding.
+@Test func aDesktopAddedSinceDoesNotShiftTheOthersOrGetCovered() {
+    let run = restore([saved("cal", "Calendar", 200, desktop: 1), saved("term", "zsh", 300, desktop: 2),
+                       saved("teams", "Teams", 400, desktop: 3)],
+                      desktops: dellDesktops(3),
+                      visits: [("dell", 1, []), ("dell", 2, [("cal", "Calendar", 200, 0)]), ("dell", 3, [("term", "zsh", 300, 0)]),
+                               ("dell", 4, [("teams", "Teams", 400, 0)])])
+    #expect(Array(run.claims.dropFirst()) == [key("dell", 1), key("dell", 2), key("dell", 3)])
+    #expect(run.elsewhere.isEmpty)
+    #expect(run.covered == [false, true, true, true])
+}

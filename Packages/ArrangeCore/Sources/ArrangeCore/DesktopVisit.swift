@@ -4,10 +4,12 @@ import CoreGraphics
 /// windows matched here by number or title belong to (ties: the one at this position, then the
 /// lower), else the saved desktop at this position, if no other visit claimed them first.
 /// Pairing by position happens during the visit, as a desktop can't be revisited without a
-/// second sweep.
-public func claimDesktop(screenID: String, position: Int, strongMatches: [DesktopKey], unclaimed: Set<DesktopKey>) -> DesktopKey? {
+/// second sweep; so a saved desktop taken only by position (`takenByPosition`) can still be
+/// taken by a later visit's votes.
+public func claimDesktop(screenID: String, position: Int, strongMatches: [DesktopKey], unclaimed: Set<DesktopKey>,
+                         takenByPosition: Set<DesktopKey> = []) -> DesktopKey? {
     var votes: [DesktopKey: Int] = [:]
-    for key in strongMatches where key.screenID == screenID && unclaimed.contains(key) {
+    for key in strongMatches where key.screenID == screenID && (unclaimed.contains(key) || takenByPosition.contains(key)) {
         votes[key, default: 0] += 1
     }
     let best = votes.max { a, b in
@@ -24,6 +26,8 @@ public func claimDesktop(screenID: String, position: Int, strongMatches: [Deskto
 public struct DesktopVisitPlan: Equatable, Sendable {
     /// The saved desktop this desktop was taken to be.
     public let claimed: DesktopKey?
+    /// Taken by the windows found here, not only by position.
+    public let byVotes: Bool
     public let moves: [PlannedMove]
     /// Saved indices of the windows moved.
     public let placed: [Int]
@@ -32,8 +36,9 @@ public struct DesktopVisitPlan: Equatable, Sendable {
     /// Saved indices of matched windows parked in Stage Manager's strip: not moved.
     public let inStrip: [Int]
 
-    public init(claimed: DesktopKey?, moves: [PlannedMove], placed: [Int], elsewhere: [Int], inStrip: [Int]) {
+    public init(claimed: DesktopKey?, byVotes: Bool = false, moves: [PlannedMove], placed: [Int], elsewhere: [Int], inStrip: [Int]) {
         self.claimed = claimed
+        self.byVotes = byVotes
         self.moves = moves
         self.placed = placed
         self.elsewhere = elsewhere
@@ -48,13 +53,16 @@ public struct DesktopVisitPlan: Equatable, Sendable {
 /// a live window's id to the screen it is on now.
 public func planDesktopVisit(layout: SavedLayout, screenID: String, position: Int, screens: [ScreenInfo], live: [LiveWindow],
                              liveScreenIDs: [Int: String], parked: Set<Int>, alreadyPlaced: Set<Int>,
-                             unclaimed: Set<DesktopKey>, existingNumbers: [Int: String]) -> DesktopVisitPlan {
+                             unclaimed: Set<DesktopKey>, takenByPosition: Set<DesktopKey> = [],
+                             existingNumbers: [Int: String]) -> DesktopVisitPlan {
     let remaining = Set(layout.windows.indices).subtracting(alreadyPlaced)
     let strong = matchWindows(saved: layout.windows, live: live, existingNumbers: existingNumbers,
                               considered: remaining, indexOrderOnly: [])
-    let claimed = claimDesktop(screenID: screenID, position: position,
-                               strongMatches: strong.matches.compactMap { layout.windows[$0.savedIndex].desktopKey },
-                               unclaimed: unclaimed)
+    let votes = strong.matches.compactMap { layout.windows[$0.savedIndex].desktopKey }
+    let claimed = claimDesktop(screenID: screenID, position: position, strongMatches: votes, unclaimed: unclaimed,
+                               takenByPosition: takenByPosition)
+    // The claim had votes exactly when a window found here voted for it.
+    let byVotes = claimed.map(votes.contains) ?? false
     let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     // A window found by its number is the same window, wherever it was saved.
     let byNumber = strong.matches.filter { match in
@@ -96,5 +104,5 @@ public func planDesktopVisit(layout: SavedLayout, screenID: String, position: In
             elsewhere.append(match.savedIndex)
         }
     }
-    return DesktopVisitPlan(claimed: claimed, moves: moves, placed: placed, elsewhere: elsewhere, inStrip: inStrip)
+    return DesktopVisitPlan(claimed: claimed, byVotes: byVotes, moves: moves, placed: placed, elsewhere: elsewhere, inStrip: inStrip)
 }

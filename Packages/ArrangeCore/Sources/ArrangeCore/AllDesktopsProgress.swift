@@ -12,6 +12,8 @@ public struct AllDesktopsProgress: Sendable {
     /// Saved desktops some visited desktop was taken to be.
     public private(set) var claimed = Set<DesktopKey>()
     private var unclaimed: Set<DesktopKey>
+    /// Claimed only by position, so a later visit's votes can still take them.
+    private var heldByPosition = Set<DesktopKey>()
     private let reached: [String: Set<Int>]
 
     public init(layout: SavedLayout) {
@@ -29,7 +31,7 @@ public struct AllDesktopsProgress: Sendable {
                      liveScreenIDs: [Int: String], parked: Set<Int>, existingNumbers: [Int: String]) -> DesktopVisitPlan {
         planDesktopVisit(layout: layout, screenID: screenID, position: position, screens: screens, live: live,
                          liveScreenIDs: liveScreenIDs, parked: parked, alreadyPlaced: placed, unclaimed: unclaimed,
-                         existingNumbers: existingNumbers)
+                         takenByPosition: heldByPosition, existingNumbers: existingNumbers)
     }
 
     /// The saved windows not yet placed that a visit taken to be `claimed` on `screenID` wants:
@@ -51,13 +53,16 @@ public struct AllDesktopsProgress: Sendable {
         if let key = visit.claimed {
             unclaimed.remove(key)
             claimed.insert(key)
+            if visit.byVotes { heldByPosition.remove(key) } else { heldByPosition.insert(key) }
         }
     }
 
     /// Whether the layout covers the visited desktop, so that with Stage Manager off the other
-    /// apps showing on it are hidden after a full sweep.
+    /// apps showing on it are hidden after a full sweep: it was recognised by its windows as a
+    /// saved desktop the save reached. A desktop taken only by position may be one added since,
+    /// or a full-screen app's space, and is left alone.
     public func covers(_ visit: DesktopVisitPlan) -> Bool {
-        guard let key = visit.claimed else { return false }
+        guard visit.byVotes, let key = visit.claimed else { return false }
         return reached[key.screenID]?.contains(key.number) == true
     }
 
