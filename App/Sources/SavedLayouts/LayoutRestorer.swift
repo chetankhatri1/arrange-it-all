@@ -10,8 +10,15 @@ private let log = Logger(subsystem: "io.github.chetankhatri1.ArrangeItAll", cate
 ///   other apps with windows showing are hidden.
 /// - Stage Manager on: the layout becomes the stage. Its windows are brought out of the strip
 ///   onto one stage and put back in place; everything else stays in the strip, nothing hidden.
+/// - A layout saved from all desktops: the same on every desktop of every screen, stepping
+///   through them (`DesktopSweeper`) and returning each screen to where it was.
 @MainActor
 final class LayoutRestorer {
+    enum Result {
+        case oneDesktop(RestorePlan)
+        case allDesktops(AllDesktopsOutcome)
+    }
+
     private(set) var isRestoring = false
 
     /// The layout apps' windows as they are now. `live[i]` describes `axWindows[i]`.
@@ -23,11 +30,18 @@ final class LayoutRestorer {
         var onScreen: [OnScreenWindow] = []
     }
 
-    /// Nil if a restore is already running.
-    func restore(_ layout: SavedLayout) async -> RestorePlan? {
-        guard !isRestoring else { return nil }
+    /// Nil if a restore or a sweep is already running.
+    func restore(_ layout: SavedLayout) async -> Result? {
+        guard !isRestoring, !DesktopSweeper.isRunning else { return nil }
         isRestoring = true
         defer { isRestoring = false }
+        if layout.windows.contains(where: { $0.desktop != nil }) {
+            return .allDesktops(await restoreAllDesktops(layout))
+        }
+        return .oneDesktop(await restoreThisDesktop(layout))
+    }
+
+    private func restoreThisDesktop(_ layout: SavedLayout) async -> RestorePlan {
         let stageManager = StageManager.isOn
         let layoutBundles = Set(layout.windows.map(\.bundleID))
 
@@ -36,19 +50,10 @@ final class LayoutRestorer {
         var failures = await openAll(toLaunch)
 
         // 2. Unhide the layout's hidden apps, and give their windows a moment to come back.
-        let hidden = NSWorkspace.shared.runningApplications.filter {
-            $0.isHidden && ($0.bundleIdentifier.map(layoutBundles.contains) ?? false)
-        }
-        if !hidden.isEmpty {
-            hidden.forEach { $0.unhide() }
-            try? await Task.sleep(for: .milliseconds(500))
-        }
+        await unhideApps(layoutBundles)
 
         // Apps started since the layout was saved have new window numbers: forget the old ones.
-        let launchDates = Dictionary(NSWorkspace.shared.runningApplications.compactMap { app in
-            app.bundleIdentifier.flatMap { id in app.launchDate.map { (id, $0) } }
-        }, uniquingKeysWith: { first, _ in first })
-        let layout = withStaleWindowNumbersDropped(layout, launchDates: launchDates)
+        let layout = withStaleWindowNumbersDropped(layout, launchDates: Self.launchDates())
 
         // 3. Gather the layout apps' windows here. Apps still running with no window anywhere
         //    (their last window was closed) are asked for a new one, then gathered again.
@@ -64,7 +69,7 @@ final class LayoutRestorer {
         //    then look again: on stage, every window can be identified exactly.
         var plan = makePlan(layout, snapshot, failures: failures, stageManager: stageManager, parked: [])
         if stageManager {
-            if await buildStage(layout, layoutBundles, failures: failures) {
+            if await buildStage(layout, layoutBundles, failures: failures).changed {
                 snapshot = gather(layoutBundles, stageManager: stageManager)
             }
             // Windows still in the strip can't be placed; they are reported instead.
@@ -72,8 +77,145 @@ final class LayoutRestorer {
         }
 
         // 5. Move, one window at a time, letting other work run in between.
+        await perform(plan.moves, snapshot)
+
+        // 6. Hide the other apps (never with Stage Manager on: the plan's hide list is empty).
+        for pid in plan.hide {
+            NSRunningApplication(processIdentifier: pid)?.hide()
+        }
+
+        log.notice("Restored a layout: stageManager=\(stageManager) \(plan.moves.count) moved, \(plan.hide.count) apps hidden, \(plan.skipped.count) apps skipped, \(toLaunch.count) opened, \(toReopen.count) asked for a window")
+        return plan
+    }
+
+    /// Restores a layout saved from all desktops (design: "Restore"): steps through every desktop
+    /// of every screen, and on each one recognises which saved desktop it is, opens the apps it
+    /// needs, builds its stage (Stage Manager on) and puts its windows back. Hiding (Stage Manager
+    /// off) waits until every desktop has been visited, and doesn't happen if the sweep was stopped.
+    private func restoreAllDesktops(_ saved: SavedLayout) async -> AllDesktopsOutcome {
+        let stageManager = StageManager.isOn
+        let layoutBundles = Set(saved.windows.map(\.bundleID))
         let screens = ScreenReader.currentScreens()
-        for move in plan.moves {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        await unhideApps(layoutBundles)
+
+        var layout = withStaleWindowNumbersDropped(saved, launchDates: Self.launchDates())
+        let reached = Dictionary((layout.desktops ?? []).map { ($0.screenID, Set($0.reached)) }, uniquingKeysWith: { first, _ in first })
+        var unclaimed = Set(layout.windows.compactMap(\.desktopKey))
+        for screen in layout.desktops ?? [] where screen.count > 0 {
+            for number in 1...screen.count { unclaimed.insert(DesktopKey(screenID: screen.screenID, number: number)) }
+        }
+        var claimed = Set<DesktopKey>()
+        var placed = Set<Int>()
+        var elsewhere: [Int] = []
+        var leftInStrip = Set<Int>()
+        var desktopsArranged = 0
+        var covered = Set<Int32>()
+        var failures: [String: LaunchFailure] = [:]
+        var opened = Set<String>()
+
+        let sweep = await DesktopSweeper.sweep(screens: screens) { screen, position in
+            @MainActor func planHere(_ snapshot: Snapshot, parked: Set<Int>) -> DesktopVisitPlan {
+                planDesktopVisit(layout: layout, screenID: screen.id, position: position, screens: screens, live: snapshot.live,
+                                 liveScreenIDs: Dictionary(uniqueKeysWithValues: snapshot.live.map { ($0.id, screen.id) }),
+                                 parked: parked, alreadyPlaced: placed, unclaimed: unclaimed,
+                                 existingNumbers: WindowInventory.windowOwners())
+            }
+            var snapshot = gather(layoutBundles, stageManager: stageManager, on: screen)
+            var visit = planHere(snapshot, parked: snapshot.parked)
+
+            // Open the apps this desktop's saved windows need: not running, or running with no
+            // window anywhere. Each app at most once per restore; it opens on this desktop.
+            if let key = visit.claimed {
+                let wanted = layout.windows.indices.filter { !placed.contains($0) && layout.windows[$0].desktopKey == key }
+                let here = SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens,
+                                       windows: wanted.map { layout.windows[$0] })
+                let running = WindowInventory.runningApps()
+                var toOpen = appsToLaunch(here, running: running)
+                if !wanted.isEmpty {
+                    toOpen += appsToReopen(here, running: running, live: gather(layoutBundles, stageManager: stageManager).live,
+                                           withWindowsElsewhere: WindowInventory.bundlesWithWindowsElsewhere())
+                }
+                toOpen = toOpen.filter { !opened.contains($0) }
+                if !toOpen.isEmpty {
+                    opened.formUnion(toOpen)
+                    failures.merge(await openAll(toOpen)) { first, _ in first }
+                    if DesktopSweeper.desktopChangedDuringVisit { return false }
+                    layout = withStaleWindowNumbersDropped(layout, launchDates: Self.launchDates())
+                    snapshot = gather(layoutBundles, stageManager: stageManager, on: screen)
+                    visit = planHere(snapshot, parked: snapshot.parked)
+                }
+            }
+
+            // Stage Manager: this desktop has its own stage and strip.
+            if stageManager, !visit.inStrip.isEmpty {
+                let matched = (visit.placed + visit.inStrip).sorted()
+                let stageLayout = SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens,
+                                              windows: matched.map { layout.windows[$0] })
+                let stage = await buildStage(stageLayout, Set(stageLayout.windows.map(\.bundleID)), failures: failures, only: screen)
+                if stage.pointerMoved || DesktopSweeper.desktopChangedDuringVisit { return false }
+                if stage.changed {
+                    snapshot = gather(layoutBundles, stageManager: stageManager, on: screen)
+                    visit = planHere(snapshot, parked: snapshot.parked)
+                }
+            }
+
+            if DesktopSweeper.userTookOverDuringVisit || DesktopSweeper.desktopChangedDuringVisit { return false }
+            await perform(visit.moves, snapshot)
+            placed.formUnion(visit.placed)
+            elsewhere += visit.elsewhere
+            leftInStrip.formUnion(visit.inStrip)
+            if !visit.moves.isEmpty { desktopsArranged += 1 }
+            if let key = visit.claimed {
+                unclaimed.remove(key)
+                claimed.insert(key)
+                if !stageManager, reached[key.screenID]?.contains(key.number) == true {
+                    let showing = WindowInventory.onScreenWindows().filter { screen.frame.contains(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY)) }
+                    covered.formUnion(appsWithVisibleWindows(showing, apps: WindowInventory.runningApps(), selfPID: selfPID))
+                }
+            }
+            log.notice("Restore: desktop \(position) of \(screen.id.prefix(8), privacy: .public) taken as \(visit.claimed.map { "\($0.screenID.prefix(8)) \($0.number)" } ?? "none", privacy: .public): \(visit.moves.count) placed, \(visit.elsewhere.count) from elsewhere, \(visit.inStrip.count) left in the strip")
+            return true
+        }
+
+        // What wasn't placed, per app in layout order.
+        let existing = WindowInventory.windowOwners()
+        var skipped: [SkippedApp] = []
+        var seen = Set<String>()
+        for window in layout.windows where seen.insert(window.bundleID).inserted {
+            if let failure = failures[window.bundleID] {
+                skipped.append(SkippedApp(appName: window.appName, reason: failure == .notInstalled ? .notInstalled : .noWindow))
+                continue
+            }
+            let unplaced = layout.windows.indices.filter { layout.windows[$0].bundleID == window.bundleID && !placed.contains($0) }
+            let inStrip = unplaced.filter(leftInStrip.contains)
+            let rest = unplaced.filter { !leftInStrip.contains($0) }
+            let elsewhereNow = rest.filter { index in layout.windows[index].windowNumber.map { existing[$0] == window.bundleID } ?? false }
+            if !inStrip.isEmpty { skipped.append(SkippedApp(appName: window.appName, reason: .stillInStrip(inStrip.count))) }
+            if rest.count > elsewhereNow.count {
+                skipped.append(SkippedApp(appName: window.appName, reason: .windowsNotFound(rest.count - elsewhereNow.count)))
+            }
+            if !elsewhereNow.isEmpty { skipped.append(SkippedApp(appName: window.appName, reason: .onAnotherDesktop(elsewhereNow.count))) }
+        }
+        let missing = sweep.stopped == nil ? missingDesktops(layout: layout, claimed: claimed, connected: Set(screens.map(\.id))) : []
+
+        // Hide the other apps showing on the desktops the layout covers (Stage Manager off only).
+        let layoutPIDs = Set(WindowInventory.runningApps().filter { $0.bundleID.map(layoutBundles.contains) ?? false }.map(\.pid))
+        let hide = stageManager ? [] : appsToHideAfterSweep(visibleOnCoveredDesktops: covered, layoutPIDs: layoutPIDs, stopped: sweep.stopped)
+        for pid in hide {
+            NSRunningApplication(processIdentifier: pid)?.hide()
+        }
+
+        log.notice("Restored a layout across desktops: stageManager=\(stageManager) \(placed.count) placed on \(desktopsArranged) desktops, \(elsewhere.count) from elsewhere, \(hide.count) apps hidden, \(skipped.count) skips, \(missing.count) desktops missing, \(opened.count) opened, stopped=\(String(describing: sweep.stopped), privacy: .public)")
+        return AllDesktopsOutcome(placed: placed.count, desktops: desktopsArranged, elsewhereApps: elsewhere.map { layout.windows[$0].appName },
+                                  skipped: skipped, missing: missing, stopped: sweep.stopped)
+    }
+
+    /// Moves the windows, one at a time, letting other work run in between, then logs any that
+    /// didn't end up exactly in place (some apps refuse a size or position).
+    private func perform(_ moves: [PlannedMove], _ snapshot: Snapshot) async {
+        let screens = ScreenReader.currentScreens()
+        for move in moves {
             let window = snapshot.axWindows[move.liveID]
             if move.unminimize {
                 window.setMinimized(false)
@@ -84,24 +226,31 @@ final class LayoutRestorer {
             WindowMover.move(window, to: move.frame, within: bounds)
             await Task.yield()
         }
-
-        // Check where the windows ended up: some apps refuse a size or position.
-        let missed = plan.moves.filter { move in
+        let missed = moves.filter { move in
             guard let frame = snapshot.axWindows[move.liveID].frame else { return true }
             return abs(frame.minX - move.frame.minX) > 2 || abs(frame.minY - move.frame.minY) > 2
                 || abs(frame.width - move.frame.width) > 2 || abs(frame.height - move.frame.height) > 2
         }
         if !missed.isEmpty {
-            log.notice("Restore: \(missed.count) of \(plan.moves.count) windows are not exactly where the layout puts them")
+            log.notice("Restore: \(missed.count) of \(moves.count) windows are not exactly where the layout puts them")
         }
+    }
 
-        // 6. Hide the other apps (never with Stage Manager on: the plan's hide list is empty).
-        for pid in plan.hide {
-            NSRunningApplication(processIdentifier: pid)?.hide()
+    /// Unhides the layout's hidden apps, and gives their windows a moment to come back.
+    private func unhideApps(_ layoutBundles: Set<String>) async {
+        let hidden = NSWorkspace.shared.runningApplications.filter {
+            $0.isHidden && ($0.bundleIdentifier.map(layoutBundles.contains) ?? false)
         }
+        if !hidden.isEmpty {
+            hidden.forEach { $0.unhide() }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
 
-        log.notice("Restored a layout: stageManager=\(stageManager) \(plan.moves.count) moved, \(plan.hide.count) apps hidden, \(plan.skipped.count) apps skipped, \(toLaunch.count) opened, \(toReopen.count) asked for a window")
-        return plan
+    private static func launchDates() -> [String: Date] {
+        Dictionary(NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleIdentifier.flatMap { id in app.launchDate.map { (id, $0) } }
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     private func makePlan(_ layout: SavedLayout, _ snapshot: Snapshot, failures: [String: LaunchFailure], stageManager: Bool, parked: Set<Int>) -> RestorePlan {
@@ -116,8 +265,9 @@ final class LayoutRestorer {
 
     /// The layout apps' windows on this desktop. Accessibility lists only the current
     /// desktop's windows. With Stage Manager off, a window must also be showing (or minimised);
-    /// with it on, windows parked in the strip count too, and are marked as parked.
-    private func gather(_ layoutBundles: Set<String>, stageManager: Bool) -> Snapshot {
+    /// with it on, windows parked in the strip count too, and are marked as parked. With `screen`,
+    /// only windows whose frame centre is on it (a parked window keeps its stage frame).
+    private func gather(_ layoutBundles: Set<String>, stageManager: Bool, on screen: ScreenInfo? = nil) -> Snapshot {
         var snapshot = Snapshot(onScreen: WindowInventory.onScreenWindows())
         for app in NSWorkspace.shared.runningApplications {
             guard let bundleID = app.bundleIdentifier, layoutBundles.contains(bundleID) else { continue }
@@ -128,6 +278,7 @@ final class LayoutRestorer {
             }
             let links = linkWindows(readable.map { ($0.frame, $0.minimized) }, pid: pid, onScreen: snapshot.onScreen)
             for (item, link) in zip(readable, links) where link.isShowing || stageManager {
+                if let screen, !screen.frame.contains(CGPoint(x: item.frame.midX, y: item.frame.midY)) { continue }
                 let id = snapshot.axWindows.count
                 if !link.isShowing { snapshot.parked.insert(id) }
                 snapshot.live.append(LiveWindow(id: id, bundleID: bundleID, title: item.window.title, indexInApp: item.index,
@@ -143,12 +294,16 @@ final class LayoutRestorer {
     /// replacing the stage); then each app with windows still parked gets its entry Shift-clicked,
     /// which adds one window per click. Every click is checked by looking again. Clicking stops
     /// for good if the pointer moves under it. True if the stage changed.
-    private func buildStage(_ layout: SavedLayout, _ layoutBundles: Set<String>, failures: [String: LaunchFailure]) async -> Bool {
+    /// `changed`: the stage changed. `pointerMoved`: a click stopped because the pointer moved.
+    private struct StageOutcome { var changed = false; var pointerMoved = false }
+
+    private func buildStage(_ layout: SavedLayout, _ layoutBundles: Set<String>, failures: [String: LaunchFailure],
+                            only: ScreenInfo? = nil) async -> StageOutcome {
         let savedNumbers = Set(layout.windows.compactMap(\.windowNumber))
         // The planned windows that are parked, per pid, in layout order.
         func parkedWanted() -> (snapshot: Snapshot, byPID: [(pid: Int32, parked: Int, showing: Int)], showingFrames: [CGRect],
                                 parkedWindows: [(pid: Int32, id: Int, frame: CGRect)]) {
-            let snapshot = gather(layoutBundles, stageManager: true)
+            let snapshot = gather(layoutBundles, stageManager: true, on: only)
             let plan = makePlan(layout, snapshot, failures: failures, stageManager: true, parked: [])
             var byPID: [(pid: Int32, parked: Int, showing: Int)] = []
             let showingFrames = plan.moves.filter { !snapshot.parked.contains($0.liveID) && !$0.unminimize }
@@ -181,7 +336,7 @@ final class LayoutRestorer {
         }
 
         var state = parkedWanted()
-        guard state.byPID.contains(where: { $0.parked > 0 }) else { return false }
+        guard state.byPID.contains(where: { $0.parked > 0 }) else { return StageOutcome() }
         var changed = false
         // Every click checks the pointer is still here: moving the mouse at any point stops them.
         let home = StageManager.pointerLocation()
@@ -190,7 +345,7 @@ final class LayoutRestorer {
         //    parked and none on its stage, bring back that strip's set holding most of them.
         let screens = ScreenReader.currentScreens()
         func centre(_ frame: CGRect) -> CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
-        for screen in screens {
+        for screen in screens where only == nil || only?.id == screen.id {
             let parkedHere = state.parkedWindows.filter { screen.frame.contains(centre($0.frame)) }
             guard !parkedHere.isEmpty, !state.showingFrames.contains(where: { screen.frame.contains(centre($0)) }) else { continue }
             let onThisStage = { parkedWanted().showingFrames.contains { screen.frame.contains(centre($0)) } }
@@ -224,7 +379,7 @@ final class LayoutRestorer {
                 outcome = result
                 log.notice("Stage Manager: clicked the layout's set on a display: \(String(describing: result), privacy: .public)")
             }
-            if outcome == .pointerMoved || outcome == .wrongTarget { return changed }
+            if outcome == .pointerMoved || outcome == .wrongTarget { return StageOutcome(changed: changed, pointerMoved: outcome == .pointerMoved) }
             if outcome == .clicked, await waitFor(onThisStage) { changed = true }
             state = parkedWanted()
         }
@@ -278,7 +433,7 @@ final class LayoutRestorer {
             let outcome = await StageManager.click(entries[index], shift: true, home: home)
             steps += 1
             log.notice("Stage Manager: Shift-clicked an entry: \(String(describing: outcome), privacy: .public)")
-            if outcome == .pointerMoved || outcome == .wrongTarget { break }
+            if outcome == .pointerMoved || outcome == .wrongTarget { return StageOutcome(changed: changed, pointerMoved: outcome == .pointerMoved) }
             if outcome == .clicked, await waitFor({ showingCount(next.pid) > before }) {
                 changed = true
             } else {
@@ -286,7 +441,7 @@ final class LayoutRestorer {
             }
             state = parkedWanted()
         }
-        return changed
+        return StageOutcome(changed: changed)
     }
 
     private func pid(of bundleID: String) -> Int32? {

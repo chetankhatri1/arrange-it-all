@@ -47,3 +47,18 @@ private func outcome(placed: Int, desktops: Int, elsewhereApps: [String] = [], s
     #expect(missingDesktops(layout: layout, claimed: [DesktopKey(screenID: "dell", number: 2)], connected: ["dell"])
             == [DesktopKey(screenID: "dell", number: 4)])
 }
+
+@Test func aStoppedSweepDoesNotListWindowsOnDesktopsItDidNotReach() {   // live 8 Dec: 16 windows listed after a nudge
+    let text = allDesktopsSummary(outcome(placed: 6, desktops: 1,
+                                          skipped: [SkippedApp(appName: "Muse", reason: .onAnotherDesktop(1)),
+                                                    SkippedApp(appName: "Chrome", reason: .windowsNotFound(2)),
+                                                    SkippedApp(appName: "Slack", reason: .notInstalled)],
+                                          stopped: .userTookOver),
+                                  layoutName: "E2E All", screenNames: [:])
+    #expect(text == "Restored E2E All: 6 windows on 1 desktop, 1 skipped (Slack isn't installed). Stopped because the mouse or keyboard was used, so some desktops weren't arranged")
+}
+
+@Test func stoppedBeforePlacingAnythingSaysSoPlainly() {
+    #expect(allDesktopsSummary(outcome(placed: 0, desktops: 0, stopped: .userTookOver), layoutName: "E2E All", screenNames: [:])
+            == "Didn't restore E2E All. Stopped because the mouse or keyboard was used, so some desktops weren't arranged")
+}

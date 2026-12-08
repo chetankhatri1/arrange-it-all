@@ -73,8 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_STAGE_PROBE"] {
             StageProbe.restore = { [weak self] name in
                 guard let self, let layout = self.library.layout(named: name) else { return "no layout named \(name)" }
-                guard let plan = await self.restorer.restore(layout) else { return "restore returned nothing" }
-                return restoreSummary(plan, layoutName: layout.name) ?? "restored \(layout.name): everything placed"
+                guard let result = await self.restorer.restore(layout) else { return "restore returned nothing" }
+                return self.noticeText(result, layoutName: layout.name) ?? "restored \(layout.name): everything placed"
             }
             Task { await StageProbe.run(spec) }
         }
@@ -193,9 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 if let nudgeAfter { Self.nudgePointer(after: nudgeAfter) }
-                guard let self, let plan = await self.restorer.restore(layout) else { return }
+                guard let self, let result = await self.restorer.restore(layout) else { return }
                 log.notice("Restore test: done")
-                if let text = restoreSummary(plan, layoutName: layout.name) { self.showNotice(text) }
+                if let text = self.noticeText(result, layoutName: layout.name) { self.showNotice(text) }
             }
         }
         #endif
@@ -263,10 +263,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func restoreLayout(_ sender: NSMenuItem) {
         guard let layout = layout(for: sender) else { return }
         Task { @MainActor [weak self] in
-            guard let self, let plan = await self.restorer.restore(layout) else { return }
-            if let text = restoreSummary(plan, layoutName: layout.name) {
+            guard let self, let result = await self.restorer.restore(layout) else { return }
+            if let text = self.noticeText(result, layoutName: layout.name) {
                 self.showNotice(text)
             }
+        }
+    }
+
+    /// The notice after a restore: nil when everything was restored.
+    private func noticeText(_ result: LayoutRestorer.Result, layoutName: String) -> String? {
+        switch result {
+        case .oneDesktop(let plan): restoreSummary(plan, layoutName: layoutName)
+        case .allDesktops(let outcome): allDesktopsSummary(outcome, layoutName: layoutName, screenNames: ScreenReader.screenNames())
         }
     }
 

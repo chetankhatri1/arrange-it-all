@@ -41,9 +41,18 @@ public func appsToHideAfterSweep(visibleOnCoveredDesktops: Set<Int32>, layoutPID
 }
 
 /// The notice after a restore across desktops: nil when everything was restored.
+///
+/// After a stopped sweep, windows not found aren't listed: they may be on the desktops it didn't
+/// reach, which the last sentence already says.
 public func allDesktopsSummary(_ outcome: AllDesktopsOutcome, layoutName: String, screenNames: [String: String]) -> String? {
-    let details = outcome.skipped.compactMap(skipDetail)
-    let notVisited = outcome.skipped.compactMap { app -> (name: String, count: Int)? in
+    let skipped = outcome.stopped == nil ? outcome.skipped : outcome.skipped.filter { app in
+        switch app.reason {
+        case .onAnotherDesktop, .windowsNotFound: return false
+        case .notInstalled, .noWindow, .stillInStrip: return true
+        }
+    }
+    let details = skipped.compactMap(skipDetail)
+    let notVisited = skipped.compactMap { app -> (name: String, count: Int)? in
         if case .onAnotherDesktop(let count) = app.reason { return (app.appName, count) }
         return nil
     }
@@ -51,7 +60,9 @@ public func allDesktopsSummary(_ outcome: AllDesktopsOutcome, layoutName: String
     guard !details.isEmpty || notVisitedCount > 0 || !outcome.elsewhereApps.isEmpty || !outcome.missing.isEmpty
             || outcome.stopped != nil else { return nil }
 
-    var head = "Restored \(layoutName): \(windowCount(outcome.placed)) on \(outcome.desktops == 1 ? "1 desktop" : "\(outcome.desktops) desktops")"
+    var head = outcome.placed == 0 && outcome.stopped != nil
+        ? "Didn't restore \(layoutName)"
+        : "Restored \(layoutName): \(windowCount(outcome.placed)) on \(outcome.desktops == 1 ? "1 desktop" : "\(outcome.desktops) desktops")"
     if !details.isEmpty { head += ", \(details.count) skipped (\(details.joined(separator: "; ")))" }
     var sentences = [head]
     if notVisitedCount > 0 {

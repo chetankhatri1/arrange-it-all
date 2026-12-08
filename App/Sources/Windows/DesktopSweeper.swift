@@ -26,11 +26,15 @@ enum DesktopSweeper {
     /// Sweeps the screens one at a time, the one under the pointer last, so the user ends where
     /// they started. `visit` gets the screen and the desktop's position; it returns false to stop
     /// (recorded as the user taking over).
-    static func sweep(screens: [ScreenInfo], visit: (ScreenInfo, Int) async -> Bool) async -> Result {
+    static func sweep(screens: [ScreenInfo], visit: @MainActor (ScreenInfo, Int) async -> Bool) async -> Result {
         isRunning = true
         defer { isRunning = false }
         let runner = Runner()
-        defer { runner.close() }
+        running = runner
+        defer {
+            runner.close()
+            running = nil
+        }
         let origin = runner.pointerHome
         let current = screenContaining(origin, in: screens)
         let ordered = screens.filter { $0.id != current?.id } + (current.map { [$0] } ?? [])
@@ -52,13 +56,24 @@ enum DesktopSweeper {
 
     /// True while a sweep runs: a second one must not start.
     private(set) static var isRunning = false
+    private static weak var running: Runner?
+
+    /// For a visit: true if the desktop changed since the visit began (opening or activating an
+    /// app can jump to another desktop). The visit should then stop without moving anything.
+    static var desktopChangedDuringVisit: Bool { running?.desktopChanged ?? false }
+
+    /// For a visit: true if the user has moved the pointer, pressed a button or typed since the
+    /// sweep last checked. The visit should then stop without moving anything more.
+    static var userTookOverDuringVisit: Bool { running?.userTookOver() ?? false }
 
     /// The window-server numbers of the windows showing on `screen`, to tell when a switch has settled.
     static func visibleWindowNumbers(on screen: ScreenInfo) -> Set<Int> {
         Set(WindowInventory.onScreenWindows().filter { screen.frame.contains(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY)) }.map(\.number))
     }
 
-    private enum PressOutcome { case moved, edge, stopped(SweepStop) }
+    /// `jumped`: a desktop change came before the key, so the count of steps from home no
+    /// longer says where the screen is.
+    private enum PressOutcome { case moved, edge, jumped, stopped(SweepStop) }
 
     @MainActor
     private final class Runner {
@@ -85,6 +100,7 @@ enum DesktopSweeper {
         }
 
         private var changeCount: Int { changes.withLock { $0 } }
+        var desktopChanged: Bool { changeCount != expectedChanges }
 
         /// The pointer isn't where the sweep left it, a button is down, or the user typed or clicked.
         func userTookOver() -> Bool {
@@ -104,7 +120,7 @@ enum DesktopSweeper {
             expectedPointer = point
         }
 
-        func sweepScreen(_ screen: ScreenInfo, visit: (ScreenInfo, Int) async -> Bool) async -> (ScreenResult?, SweepStop?) {
+        func sweepScreen(_ screen: ScreenInfo, visit: @MainActor (ScreenInfo, Int) async -> Bool) async -> (ScreenResult?, SweepStop?) {
             if userTookOver() { return (nil, .userTookOver) }
             movePointer(to: CGPoint(x: screen.frame.midX, y: screen.frame.midY))
             try? await Task.sleep(for: .milliseconds(150))
@@ -114,9 +130,11 @@ enum DesktopSweeper {
             var offset = 0          // current position minus home
             var home = 0
             var visited: [Int] = []
-            func stopped(_ reason: SweepStop) async -> (ScreenResult?, SweepStop?) {
+            /// `knowsWhere`: the steps counted from home still say where the screen is, so going
+            /// back by them is worth one try. Not after a desktop change the sweep didn't cause.
+            func stopped(_ reason: SweepStop, knowsWhere: Bool = true) async -> (ScreenResult?, SweepStop?) {
                 var reason = reason
-                if reason != .userTookOver, offset != 0, await !returnHome(screen, offset: &offset) {
+                if reason != .userTookOver, knowsWhere, offset != 0, await !returnHome(screen, offset: &offset) {
                     reason = .userTookOver
                 }
                 log.notice("Sweep: screen \(screen.id.prefix(8), privacy: .public) stopped (\(String(describing: reason), privacy: .public)) after visiting \(visited, privacy: .public), \(offset) from home")
@@ -131,14 +149,17 @@ enum DesktopSweeper {
                         step = machine.next(.moved)
                     case .edge:
                         step = machine.next(.edge)
+                    case .jumped:
+                        return await stopped(.unexpectedDesktopChange, knowsWhere: false)
                     case .stopped(let reason):
                         return await stopped(reason)
                     }
                 case .visit(let position):
                     if visited.isEmpty { home = 1 - offset }
                     visited.append(position)
-                    guard await visit(screen, position) else { return await stopped(.userTookOver) }
-                    if changeCount != expectedChanges { return await stopped(.unexpectedDesktopChange) }
+                    let carryOn = await visit(screen, position)
+                    if desktopChanged { return await stopped(.unexpectedDesktopChange, knowsWhere: false) }
+                    guard carryOn else { return await stopped(.userTookOver) }
                     step = machine.next(.visited)
                 case .finished(let count, let home):
                     log.notice("Sweep: screen \(screen.id.prefix(8), privacy: .public) has \(count) desktops, started on \(home)")
@@ -157,7 +178,7 @@ enum DesktopSweeper {
                 switch await press(key, on: screen) {
                 case .moved: offset += key == .left ? -1 : 1
                 case .stopped(.userTookOver): return false
-                default: return true
+                case .edge, .jumped, .stopped: return true
                 }
             }
             return true
@@ -169,7 +190,7 @@ enum DesktopSweeper {
         private func press(_ key: SweepKey, on screen: ScreenInfo) async -> PressOutcome {
             if userTookOver() { return .stopped(.userTookOver) }
             let before = changeCount
-            guard before == expectedChanges else { return .stopped(.unexpectedDesktopChange) }
+            guard before == expectedChanges else { return .jumped }
             log.notice("Sweep: key \(key == .left ? "⌃←" : "⌃→", privacy: .public) on \(screen.id.prefix(8), privacy: .public)")
             for down in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key == .left ? 123 : 124, keyDown: down) else {
