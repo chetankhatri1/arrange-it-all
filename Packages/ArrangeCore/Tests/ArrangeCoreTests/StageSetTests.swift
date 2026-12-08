@@ -35,3 +35,11 @@ private func entry(_ windows: (Int, Int32)...) -> StripEntry {
     #expect(entryToAdd(pid: 10, entries: [entry((1, 20), (7, 10))], savedNumbers: [7]) == nil)
     #expect(entryToAdd(pid: 10, entries: [entry()], savedNumbers: []) == nil)
 }
+
+@Test func addingOnOneDisplayIgnoresTheOtherDisplaysStrip() {   // review #3: a restore across desktops works one display at a time
+    let entries = [StripEntry(windowIDs: [50], ownerPIDs: [7], displayID: "dell"),
+                   StripEntry(windowIDs: [60], ownerPIDs: [7], displayID: "laptop")]
+    #expect(entryToAdd(pid: 7, entries: entries, savedNumbers: [], display: "laptop") == 1)
+    #expect(entryToAdd(pid: 7, entries: entries, savedNumbers: [], display: "laptop2") == nil)
+    #expect(entryToAdd(pid: 7, entries: entries, savedNumbers: []) == 0)
+}

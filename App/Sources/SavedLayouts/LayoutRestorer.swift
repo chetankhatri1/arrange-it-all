@@ -400,7 +400,8 @@ final class LayoutRestorer {
         var steps = 0
         while steps < 12, let next = state.byPID.first(where: { $0.parked > 0 && !givenUp.contains($0.pid) }) {
             var entries = StageManager.stripEntries()
-            var index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries), savedNumbers: savedNumbers)
+            var index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries, screens: screens), savedNumbers: savedNumbers,
+                                   display: only?.id)
             if index == nil, next.showing == 0, !raised.contains(next.pid),
                let id = state.parkedWindows.first(where: { $0.pid == next.pid })?.id {
                 // Raising a parked layout window gives a window outside any set an entry of its
@@ -422,7 +423,8 @@ final class LayoutRestorer {
                     continue
                 }
                 entries = StageManager.stripEntries()
-                index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries), savedNumbers: savedNumbers)
+                index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries, screens: screens), savedNumbers: savedNumbers,
+                                   display: only?.id)
             }
             guard let index else {
                 log.notice("Stage Manager: no strip entry is fronted by a parked layout app; leaving it")
