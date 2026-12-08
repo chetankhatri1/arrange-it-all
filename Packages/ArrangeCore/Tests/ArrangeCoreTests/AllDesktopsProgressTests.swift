@@ -175,3 +175,12 @@ private func dellDesktops(_ count: Int) -> [SavedScreenDesktops] {
                       visits: [("dell", 1, [("a", "A", 1, 0)]), ("dell", 2, [("b", "B", 2, 0), ("d", "D", 4, 0)])])
     #expect(run.progress.notReached(layout: run.layout, connected: ["dell"]) == [key("dell", 3)])
 }
+
+/// Stopped after an empty first desktop that took saved desktop 1 by position only: desktop 1's
+/// windows weren't found, so it wasn't reached either.
+@Test func aDesktopTakenOnlyByPositionBeforeAStopWasNotReached() {
+    let run = restore([saved("a", "A", 1, desktop: 1), saved("b", "B", 2, desktop: 2)],
+                      desktops: dellDesktops(3), visits: [("dell", 1, [])])
+    #expect(run.claims == [key("dell", 1)])
+    #expect(run.progress.notReached(layout: run.layout, connected: ["dell"]) == [key("dell", 1), key("dell", 2)])
+}

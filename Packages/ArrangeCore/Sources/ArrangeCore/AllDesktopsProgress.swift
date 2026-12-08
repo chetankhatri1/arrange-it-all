@@ -14,6 +14,8 @@ public struct AllDesktopsProgress: Sendable {
     private var unclaimed: Set<DesktopKey>
     /// Claimed only by position, so a later visit's votes can still take them.
     private var heldByPosition = Set<DesktopKey>()
+    /// Claimed by the windows found on a visited desktop.
+    private var recognised = Set<DesktopKey>()
     private let reached: [String: Set<Int>]
 
     public init(layout: SavedLayout) {
@@ -53,7 +55,12 @@ public struct AllDesktopsProgress: Sendable {
         if let key = visit.claimed {
             unclaimed.remove(key)
             claimed.insert(key)
-            if visit.byVotes { heldByPosition.remove(key) } else { heldByPosition.insert(key) }
+            if visit.byVotes {
+                heldByPosition.remove(key)
+                recognised.insert(key)
+            } else {
+                heldByPosition.insert(key)
+            }
         }
     }
 
@@ -67,14 +74,14 @@ public struct AllDesktopsProgress: Sendable {
     }
 
     /// After a stopped sweep: saved desktops of connected screens with windows that no visited
-    /// desktop was taken to be and whose windows didn't all turn up elsewhere.
+    /// desktop was recognised as (by its windows) and whose windows didn't all turn up elsewhere.
     public func notReached(layout: SavedLayout, connected: Set<String>) -> [DesktopKey] {
         let found = placed.union(leftInStrip)
         let windowsByDesktop = Dictionary(grouping: layout.windows.indices.compactMap { index in
             layout.windows[index].desktopKey.map { (key: $0, index: index) }
         }, by: \.key)
         return windowsByDesktop.compactMap { key, windows -> DesktopKey? in
-            guard connected.contains(key.screenID), !claimed.contains(key),
+            guard connected.contains(key.screenID), !recognised.contains(key),
                   !windows.allSatisfy({ found.contains($0.index) }) else { return nil }
             return key
         }
