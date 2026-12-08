@@ -172,25 +172,31 @@ public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [Runni
 /// The notice after a restore: nil when everything was restored.
 public func restoreSummary(_ plan: RestorePlan, layoutName: String) -> String? {
     guard !plan.skipped.isEmpty else { return nil }
-    func windows(_ count: Int) -> String { count == 1 ? "1 window" : "\(count) windows" }
-    var elsewhere: [String] = []
-    var elsewhereCount = 0
-    let details = plan.skipped.compactMap { app -> String? in
-        switch app.reason {
-        case .notInstalled: return "\(app.appName) isn't installed"
-        case .noWindow: return "\(app.appName) didn't open a window"
-        case .windowsNotFound(let count): return "\(app.appName): \(windows(count)) not found, maybe closed or on another desktop"
-        case .stillInStrip(let count): return "\(app.appName): \(windows(count)) left in Stage Manager's strip, Shift-click \(count == 1 ? "it" : "them") to add \(count == 1 ? "it" : "them")"
-        case .onAnotherDesktop(let count):
-            elsewhere.append(app.appName)
-            elsewhereCount += count
-            return nil
-        }
+    let details = plan.skipped.compactMap(skipDetail)
+    let elsewhere = plan.skipped.compactMap { app -> (name: String, count: Int)? in
+        if case .onAnotherDesktop(let count) = app.reason { return (app.appName, count) }
+        return nil
     }
-    var text = "Restored \(layoutName): \(windows(plan.moves.count))"
+    let elsewhereCount = elsewhere.reduce(0) { $0 + $1.count }
+    var text = "Restored \(layoutName): \(windowCount(plan.moves.count))"
     if !details.isEmpty { text += ", \(details.count) skipped (\(details.joined(separator: "; ")))" }
     if elsewhereCount > 0 {
-        text += ". \(windows(elsewhereCount)) \(elsewhereCount == 1 ? "is" : "are") on another desktop (\(elsewhere.joined(separator: ", "))): go to it and choose \(layoutName) again"
+        text += ". \(windowCount(elsewhereCount)) \(elsewhereCount == 1 ? "is" : "are") on another desktop (\(elsewhere.map(\.name).joined(separator: ", "))): go to it and choose \(layoutName) again"
     }
     return text
+}
+
+/// "1 window" or "3 windows".
+func windowCount(_ count: Int) -> String { count == 1 ? "1 window" : "\(count) windows" }
+
+/// How a notice words one skipped app. Nil for windows on another desktop, which notices group
+/// into a sentence of their own.
+func skipDetail(_ app: SkippedApp) -> String? {
+    switch app.reason {
+    case .notInstalled: return "\(app.appName) isn't installed"
+    case .noWindow: return "\(app.appName) didn't open a window"
+    case .windowsNotFound(let count): return "\(app.appName): \(windowCount(count)) not found, maybe closed or on another desktop"
+    case .stillInStrip(let count): return "\(app.appName): \(windowCount(count)) left in Stage Manager's strip, Shift-click \(count == 1 ? "it" : "them") to add \(count == 1 ? "it" : "them")"
+    case .onAnotherDesktop: return nil
+    }
 }
