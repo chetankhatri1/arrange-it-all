@@ -136,6 +136,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.saveLayoutWindow.closeForTesting()
             }
         }
+
+        // Sweeps every desktop of every screen, logging what each shows: ARRANGE_IT_ALL_SWEEP_TEST=<ms>.
+        // With ms > 0 the pointer is nudged that long into the sweep, as if someone moved the mouse.
+        if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SWEEP_TEST"] {
+            let nudgeAfter = Int(spec).flatMap { $0 > 0 ? $0 : nil }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                if let nudgeAfter { Self.nudgePointer(after: nudgeAfter) }
+                let clock = ContinuousClock()
+                let started = clock.now
+                let result = await DesktopSweeper.sweep(screens: ScreenReader.currentScreens()) { screen, position in
+                    let apps = Set(WindowInventory.capture().windows.filter { !$0.inStrip && $0.screen.id == screen.id }.map(\.app.name)).sorted()
+                    log.notice("Sweep test: \(screen.id.prefix(8), privacy: .public) desktop \(position): \(apps, privacy: .public)")
+                    return true
+                }
+                let elapsed = clock.now - started
+                log.notice("Sweep test: done in \(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000) ms: \(String(describing: result), privacy: .public)")
+            }
+        }
+
         // Runs the menu's restore for a saved layout: ARRANGE_IT_ALL_RESTORE_TEST=<name>[|<ms>]; with <ms>,
         // the pointer is nudged that long into the restore, as if someone moved the mouse.
         if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_RESTORE_TEST"],
@@ -143,15 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let nudgeAfter = spec.split(separator: "|").dropFirst().first.flatMap { Int($0) }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
-                if let nudgeAfter {
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(nudgeAfter))
-                        let at = CGEvent(source: nil)?.location ?? .zero
-                        let target = CGPoint(x: at.x + 60, y: at.y + 60)
-                        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?.post(tap: .cghidEventTap)
-                        log.notice("Restore test: nudged the pointer from \(Int(at.x)),\(Int(at.y)) to \(Int(target.x)),\(Int(target.y))")
-                    }
-                }
+                if let nudgeAfter { Self.nudgePointer(after: nudgeAfter) }
                 guard let self, let plan = await self.restorer.restore(layout) else { return }
                 log.notice("Restore test: done")
                 if let text = restoreSummary(plan, layoutName: layout.name) { self.showNotice(text) }
@@ -159,6 +171,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
     }
+
+    #if DEBUG
+    /// Moves the pointer by +60,+60 after `ms`, as if someone moved the mouse.
+    private static func nudgePointer(after ms: Int) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(ms))
+            let at = CGEvent(source: nil)?.location ?? .zero
+            let target = CGPoint(x: at.x + 60, y: at.y + 60)
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?.post(tap: .cghidEventTap)
+            log.notice("Test: nudged the pointer from \(Int(at.x)),\(Int(at.y)) to \(Int(target.x)),\(Int(target.y))")
+        }
+    }
+    #endif
 
     /// The feature part of the menu: saved layouts, Save Layout…, Delete ▸, Pause.
     /// Shown only once the app may move windows; rebuilt whenever the library changes.

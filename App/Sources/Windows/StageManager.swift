@@ -206,7 +206,7 @@ enum StageManager {
         guard let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type,
                                   mouseCursorPosition: point, mouseButton: .left) else { return }
         event.flags = shift ? .maskShift : []
-        event.post(tap: .cghidEventTap)
+        SyntheticInput.post(event)
     }
 
     private static func collect(_ element: AXUIElement, identifier: String, depth: Int, into found: inout [AXUIElement]) {
