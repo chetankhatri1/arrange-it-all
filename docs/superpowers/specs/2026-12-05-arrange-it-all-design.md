@@ -190,9 +190,10 @@ Apps can be reopened, but Arrange It All cannot choose which document, project o
 
 
 **With Stage Manager on** (owner decision, 6 Dec 2026):
-- Save lists the windows on the stage; windows parked in the strip are not offered.
-- Restore makes the layout the stage: it opens missing apps, brings the strip sets holding the layout's windows onto one stage (Accessibility actions on Stage Manager's strip: bring to stage, add to stage), and puts each window in place. Everything else stays in the strip. **Nothing is hidden.**
-- These strip actions are undocumented. If they stop working, restore still places the windows it can reach and reports the rest.
+- Save lists the windows on the stage (ticked) and, under their own heading, the windows parked in the strip (unticked).
+- Restore makes the layout the stage on each display: it opens missing apps, brings back the strip set holding the layout's windows on each display (each display has its own stage and strip), adds any stragglers to the stage, and puts each window in place. Everything else stays in the strip. **Nothing is hidden.**
+- How (measured 8 Dec 2026, see the spike notes): the strip's Accessibility actions do nothing, so the restore clicks the strip with synthetic mouse events — a click brings a set back whole, a Shift-click adds an entry's front window — after sliding the pointer to the display's left edge if the strip is tucked away. Strip entries are tied to apps by the window IDs they list (`AXWindowsIDs`, top three windows only); when a set doesn't list the layout's windows, raising one of them brings its set back. Every click is guarded: the strip entry must be under the point, and the pointer must be where the app left it (someone moving the mouse stops all clicking). Every step is checked by looking again.
+- All of this is undocumented. If it stops working, restore still places the windows it can reach and reports the rest, with what to do (Shift-click them in the strip).
 ### 5.6 Automatic per-monitor-setup memory
 
 This feature fixes the owner's main pain. It is separate from named layouts.

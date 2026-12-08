@@ -164,7 +164,7 @@ public func restoreSummary(_ plan: RestorePlan, layoutName: String) -> String? {
         case .notInstalled: return "\(app.appName) isn't installed"
         case .noWindow: return "\(app.appName) didn't open a window"
         case .windowsNotFound(let count): return "\(app.appName): \(windows(count)) not found, maybe on another desktop"
-        case .stillInStrip(let count): return "\(app.appName): \(windows(count)) still in Stage Manager's strip"
+        case .stillInStrip(let count): return "\(app.appName): \(windows(count)) left in Stage Manager's strip, Shift-click \(count == 1 ? "it" : "them") to add \(count == 1 ? "it" : "them")"
         }
     }
     return "Restored \(layoutName): \(windows(plan.moves.count)), \(plan.skipped.count) skipped (\(details.joined(separator: "; ")))"

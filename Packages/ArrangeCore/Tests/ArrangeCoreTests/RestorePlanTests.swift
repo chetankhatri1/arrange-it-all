@@ -85,5 +85,5 @@ private let apps = [
                            launchFailures: ["com.tinyspeck.slackmacgap": .notInstalled], parked: [1])
     #expect(plan.moves.map(\.liveID) == [2])
     #expect(plan.skipped == [SkippedApp(appName: "Google Chrome", reason: .stillInStrip(1)), SkippedApp(appName: "Slack", reason: .notInstalled)])
-    #expect(restoreSummary(plan, layoutName: "Work") == "Restored Work: 1 window, 2 skipped (Google Chrome: 1 window still in Stage Manager's strip; Slack isn't installed)")
+    #expect(restoreSummary(plan, layoutName: "Work") == "Restored Work: 1 window, 2 skipped (Google Chrome: 1 window left in Stage Manager's strip, Shift-click it to add it; Slack isn't installed)")
 }

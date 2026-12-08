@@ -77,3 +77,23 @@ Other facts:
 - Shift-clicking a multi-app entry added only its front app's windows; the rest stayed as their own entry.
 - Each display has its own stage; the strip with entries was on the laptop only (nothing parked on the Dell).
 - Activation took the laptop's stage only; the Dell's stage was untouched.
+
+## Stage Manager, fourth round: building the restore on clicks (8 Dec 2026)
+
+- **Plain click on a set's entry brings the whole set back** (6 windows, 4 apps, one click). Synthetic
+  events must carry no modifier flags (`event.flags = []`): an event built from the HID state source
+  once carried Shift over and added instead of replacing.
+- **One Shift-click adds one window**: the entry's front window, `AXWindowsIDs[0]`. The entry then
+  lists the next windows.
+- **`AXWindowsIDs` lists at most three windows** (the thumbnail's stack). A big set can hide the
+  layout's windows from it; `AXRaise` on such a parked window brought its whole set back.
+- **The strip can claim to be showing while covered**: after a window is moved by code over the strip's
+  area, the entries' AX frames stay on screen (x = 16) but the topmost thing at those points is the
+  window, and hovering the edge doesn't raise the strip. Only `AXUIElementCopyElementAtPosition` tells
+  the truth, so every click is preceded by a hit test. (The unguarded debug probe clicked into a Chrome
+  page three times before this was found.) After a normal stage change the strip tucks away properly.
+- Opening an app (System Settings, Calculator) replaced that display's stage; the previous set went to
+  that display's strip as one entry.
+- Other apps' overlays: ChatGPT keeps a transparent full-screen window at layer 3 over the laptop, and
+  OpenBot a 614×50 bar at layer 25 at the top centre of each display. Accessibility hit-testing does
+  not see them; the window list does.

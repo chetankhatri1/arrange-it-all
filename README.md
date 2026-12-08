@@ -27,14 +27,25 @@ arrangement back later.
   notice says what was skipped.
 - **Delete Saved Layout** removes one.
 
-**With Stage Manager on**, saving lists the windows on your stage, and restoring makes the layout your
-stage again: its windows come out of the side strip onto one stage, each in its place, and everything
-else stays in the strip. Nothing is hidden.
+**With Stage Manager on**, saving lists the windows on your stage, ticked, and the windows parked in the
+side strip under their own heading, unticked: tick any you want in the layout. Restoring makes the
+layout your stage again, on each display: its windows come out of the strip onto the stage, each in its
+place, and everything else stays in the strip. Nothing is hidden.
+
+Stage Manager has no way for other apps to do this, so the restore clicks the strip the way you would:
+the pointer briefly slides to the strip and comes back. Leave the mouse alone for the second or two
+that takes. If you move it, the restore stops clicking and tells you which windows it left in the strip
+(Shift-click one in the strip to add it to your stage). It never clicks unless the strip itself is
+under the pointer.
 
 Apps that get opened reopen whatever documents or tabs they normally would. An app that's still running
 but has no window open is asked for a new one.
 
 Layouts are kept in `~/Library/Application Support/Arrange It All/saved-layouts.json`.
+
+**Dropping a window sometimes doesn't snap.** If macOS's own tiling is on (System Settings → Desktop &
+Dock → "Drag windows to screen edges to tile"), the two fight over some drops: dragging a window macOS
+tiled makes macOS put back its old size mid-drag. Turn macOS's tiling off and use Arrange It All's edges.
 
 **Why do hidden apps disappear from my other desktops too?** Hiding is per app in macOS, so an app
 hidden by a restore is hidden on every desktop. Click its Dock icon to bring it back.
