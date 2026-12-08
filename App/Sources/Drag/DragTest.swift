@@ -26,6 +26,8 @@ enum DragTest {
 
     /// Set by the app: pauses or resumes the drag picker, for steps prefixed `paused-`.
     static var setPickerEnabled: ((Bool) -> Void)?
+    /// Steps prefixed `hold-` stop moving for 1.2 s mid-drag, button still down (a trackpad pause).
+    private static var holdMidDrag = false
 
     static func run(_ spec: String) async {
         let home = CGEvent(source: nil)?.location ?? .zero
@@ -34,7 +36,10 @@ enum DragTest {
             var parts = step.split(separator: ":").map(String.init)
             let paused = parts.first?.hasPrefix("paused-") == true
             if paused { parts[0].removeFirst("paused-".count); setPickerEnabled?(false); note("(picker paused for this step)") }
+            holdMidDrag = parts.first?.hasPrefix("hold-") == true
+            if holdMidDrag { parts[0].removeFirst("hold-".count) }
             await runStep(parts)
+            holdMidDrag = false
             if paused { setPickerEnabled?(true) }
             try? await Task.sleep(for: .milliseconds(700))
         }
@@ -145,11 +150,15 @@ enum DragTest {
                 AXUIElementGetPid(hit, &hitPID)
                 let role = hit.string(kAXRoleAttribute) ?? ""
                 // The window server's frontmost window at the point must be this app's too: AX
-                // hit-testing skips other apps' floating bars that would swallow the click.
+                // hit-testing skips other apps' floating bars that would swallow the click. A
+                // raised window covering a whole screen is an overlay that lets clicks through
+                // (ChatGPT's over the laptop: strip clicks there land), so it doesn't count.
+                let screenFrames = ScreenReader.currentScreens().map(\.frame)
                 let front = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).first { w in
-                    guard ((w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1) >= 0,
+                    guard let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue, layer >= 0,
                           let b = w[kCGWindowBounds as String] as? [String: Any],
                           let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { return false }
+                    if layer > 0, screenFrames.contains(r) { return false }
                     return r.contains(point)
                 }
                 let frontPID = (front?[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
@@ -171,7 +180,13 @@ enum DragTest {
             let t = CGFloat(i) / CGFloat(steps)
             post(.leftMouseDragged, at: CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
             try? await Task.sleep(for: .milliseconds(30))
-            if i == steps / 2 { note("  mid-drag: window at \(rect(window.frame ?? .zero)), picker showing=\(pickerShowing())") }
+            if i == steps / 2 {
+                note("  mid-drag: window at \(rect(window.frame ?? .zero)), picker showing=\(pickerShowing())")
+                if holdMidDrag {
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    note("  after a 1.2 s hold: picker showing=\(pickerShowing())")
+                }
+            }
         }
         for wiggle in 0..<4 {   // hover, as a person does before letting go
             post(.leftMouseDragged, at: CGPoint(x: to.x + CGFloat(wiggle % 2), y: to.y))
