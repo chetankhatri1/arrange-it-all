@@ -55,7 +55,7 @@ private let apps = [
 @Test func summaryNamesEachKindOfSkip() {
     let plan = RestorePlan(moves: [PlannedMove(liveID: 1, frame: .zero, unminimize: false)], unhide: [], hide: [],
                            skipped: [SkippedApp(appName: "Notes", reason: .noWindow), SkippedApp(appName: "Google Chrome", reason: .windowsNotFound(2))])
-    #expect(restoreSummary(plan, layoutName: "Home") == "Restored Home: 1 window, 2 skipped (Notes didn't open a window; Google Chrome: 2 windows not found, maybe on another desktop)")
+    #expect(restoreSummary(plan, layoutName: "Home") == "Restored Home: 1 window, 2 skipped (Notes didn't open a window; Google Chrome: 2 windows not found, maybe closed or on another desktop)")
 }
 
 @Test func fullSuccessIsSilent() {
@@ -86,4 +86,36 @@ private let apps = [
     #expect(plan.moves.map(\.liveID) == [2])
     #expect(plan.skipped == [SkippedApp(appName: "Google Chrome", reason: .stillInStrip(1)), SkippedApp(appName: "Slack", reason: .notInstalled)])
     #expect(restoreSummary(plan, layoutName: "Work") == "Restored Work: 1 window, 2 skipped (Google Chrome: 1 window left in Stage Manager's strip, Shift-click it to add it; Slack isn't installed)")
+}
+
+// A saved window whose number the window server still lists for its app, but that isn't here,
+// is on another desktop for certain; one whose number is gone may have been closed.
+private func numbered(_ bundle: String, _ app: String, _ number: Int?) -> SavedWindow {
+    SavedWindow(bundleID: bundle, appName: app, title: app, indexInApp: 0, screenID: "mbp",
+                relativeFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1), absoluteFrame: .zero, isMinimized: false, windowNumber: number)
+}
+private let desktops = SavedLayout(id: UUID(), name: "CK1", createdAt: Date(timeIntervalSince1970: 0),
+    screens: [SavedScreen(id: "mbp", frame: laptop.frame, visibleFrame: laptop.visibleFrame)],
+    windows: [numbered("com.apple.finder", "Finder", 10), numbered("com.apple.iCal", "Calendar", 11),
+              numbered("com.apple.Notes", "Notes", 12), numbered("com.spark", "Spark Desktop", 13)])
+
+@Test func windowsStillListedButNotHereAreOnAnotherDesktop() {
+    let live = [LiveWindow(id: 1, bundleID: "com.apple.finder", title: "Finder", indexInApp: 0, isMinimized: false, windowNumber: 10)]
+    let plan = planRestore(layout: desktops, screens: [laptop], apps: [], live: live, visibleAppPIDs: [], launchFailures: [:],
+                           existingNumbers: [10: "com.apple.finder", 11: "com.apple.iCal", 13: "com.spark"])
+    #expect(plan.skipped == [SkippedApp(appName: "Calendar", reason: .onAnotherDesktop(1)),
+                             SkippedApp(appName: "Notes", reason: .windowsNotFound(1)),
+                             SkippedApp(appName: "Spark Desktop", reason: .onAnotherDesktop(1))])
+}
+
+@Test func theNoticeGroupsWindowsOnAnotherDesktopAndSaysWhatToDo() {
+    let move = PlannedMove(liveID: 1, frame: .zero, unminimize: false)
+    let onlyDesktop = RestorePlan(moves: Array(repeating: move, count: 6), unhide: [], hide: [], skipped: [
+        SkippedApp(appName: "Spark Desktop", reason: .onAnotherDesktop(1)), SkippedApp(appName: "Google Chrome", reason: .onAnotherDesktop(2))])
+    #expect(restoreSummary(onlyDesktop, layoutName: "CK1")
+            == "Restored CK1: 6 windows. 3 windows are on another desktop (Spark Desktop, Google Chrome): go to it and choose CK1 again")
+    let mixed = RestorePlan(moves: [move], unhide: [], hide: [], skipped: [
+        SkippedApp(appName: "Muse", reason: .onAnotherDesktop(1)), SkippedApp(appName: "Notes", reason: .windowsNotFound(1))])
+    #expect(restoreSummary(mixed, layoutName: "CK1")
+            == "Restored CK1: 1 window, 1 skipped (Notes: 1 window not found, maybe closed or on another desktop). 1 window is on another desktop (Muse): go to it and choose CK1 again")
 }

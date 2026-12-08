@@ -43,6 +43,8 @@ public enum SkipReason: Equatable, Sendable {
     case notInstalled, noWindow
     case windowsNotFound(Int)
     case stillInStrip(Int)
+    /// The window server still lists these windows for the app, but they aren't on this desktop.
+    case onAnotherDesktop(Int)
 }
 
 public struct SkippedApp: Equatable, Sendable {
@@ -131,9 +133,17 @@ public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [Runni
     // the layout's windows aren't on must not leave the user with nothing showing.
     let hide = moves.isEmpty ? [] : visibleAppPIDs.subtracting(layoutApps.map(\.pid)).sorted()
 
+    // An unmatched window whose number the window server still lists for its app is on another
+    // desktop for certain; any other may have been closed.
     var unmatchedCount: [String: Int] = [:]
+    var elsewhereCount: [String: Int] = [:]
     for index in result.unmatchedSaved {
-        unmatchedCount[layout.windows[index].bundleID, default: 0] += 1
+        let window = layout.windows[index]
+        if let number = window.windowNumber, existingNumbers[number] == window.bundleID {
+            elsewhereCount[window.bundleID, default: 0] += 1
+        } else {
+            unmatchedCount[window.bundleID, default: 0] += 1
+        }
     }
     var skipped: [SkippedApp] = []
     var seen = Set<String>()
@@ -146,8 +156,12 @@ public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [Runni
         case nil:
             if let count = inStrip[window.bundleID] {
                 skipped.append(SkippedApp(appName: window.appName, reason: .stillInStrip(count)))
-            } else if let count = unmatchedCount[window.bundleID] {
+            }
+            if let count = unmatchedCount[window.bundleID] {
                 skipped.append(SkippedApp(appName: window.appName, reason: .windowsNotFound(count)))
+            }
+            if let count = elsewhereCount[window.bundleID] {
+                skipped.append(SkippedApp(appName: window.appName, reason: .onAnotherDesktop(count)))
             }
         }
     }
@@ -159,13 +173,24 @@ public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [Runni
 public func restoreSummary(_ plan: RestorePlan, layoutName: String) -> String? {
     guard !plan.skipped.isEmpty else { return nil }
     func windows(_ count: Int) -> String { count == 1 ? "1 window" : "\(count) windows" }
-    let details = plan.skipped.map { app in
+    var elsewhere: [String] = []
+    var elsewhereCount = 0
+    let details = plan.skipped.compactMap { app -> String? in
         switch app.reason {
         case .notInstalled: return "\(app.appName) isn't installed"
         case .noWindow: return "\(app.appName) didn't open a window"
-        case .windowsNotFound(let count): return "\(app.appName): \(windows(count)) not found, maybe on another desktop"
+        case .windowsNotFound(let count): return "\(app.appName): \(windows(count)) not found, maybe closed or on another desktop"
         case .stillInStrip(let count): return "\(app.appName): \(windows(count)) left in Stage Manager's strip, Shift-click \(count == 1 ? "it" : "them") to add \(count == 1 ? "it" : "them")"
+        case .onAnotherDesktop(let count):
+            elsewhere.append(app.appName)
+            elsewhereCount += count
+            return nil
         }
     }
-    return "Restored \(layoutName): \(windows(plan.moves.count)), \(plan.skipped.count) skipped (\(details.joined(separator: "; ")))"
+    var text = "Restored \(layoutName): \(windows(plan.moves.count))"
+    if !details.isEmpty { text += ", \(details.count) skipped (\(details.joined(separator: "; ")))" }
+    if elsewhereCount > 0 {
+        text += ". \(windows(elsewhereCount)) \(elsewhereCount == 1 ? "is" : "are") on another desktop (\(elsewhere.joined(separator: ", "))): go to it and choose \(layoutName) again"
+    }
+    return text
 }
