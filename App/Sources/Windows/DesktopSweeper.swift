@@ -27,6 +27,8 @@ enum DesktopSweeper {
     /// they started. `visit` gets the screen and the desktop's position; it returns false to stop
     /// (recorded as the user taking over).
     static func sweep(screens: [ScreenInfo], visit: (ScreenInfo, Int) async -> Bool) async -> Result {
+        isRunning = true
+        defer { isRunning = false }
         let runner = Runner()
         defer { runner.close() }
         let origin = runner.pointerHome
@@ -47,6 +49,9 @@ enum DesktopSweeper {
         log.notice("Sweep: \(result.screens.count) screens, \(result.screens.map(\.visited.count).reduce(0, +)) desktops visited, stopped=\(String(describing: result.stopped), privacy: .public)")
         return result
     }
+
+    /// True while a sweep runs: a second one must not start.
+    private(set) static var isRunning = false
 
     /// The window-server numbers of the windows showing on `screen`, to tell when a switch has settled.
     static func visibleWindowNumbers(on screen: ScreenInfo) -> Set<Int> {

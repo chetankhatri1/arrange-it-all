@@ -85,7 +85,8 @@ final class SavedLayoutLibrary {
     }
 
     /// A layout from captured windows; frames are stored relative to each window's screen.
-    static func makeLayout(id: UUID, name: String, windows: [CapturedWindow], screens: [ScreenInfo]) -> SavedLayout {
+    static func makeLayout(id: UUID, name: String, windows: [CapturedWindow], screens: [ScreenInfo],
+                           desktops: [SavedScreenDesktops]? = nil) -> SavedLayout {
         SavedLayout(
             id: id,
             name: name,
@@ -101,9 +102,11 @@ final class SavedLayoutLibrary {
                     relativeFrame: relativeFrame(of: window.frame, in: window.screen.visibleFrame),
                     absoluteFrame: window.frame,
                     isMinimized: window.isMinimized,
-                    windowNumber: window.windowNumber
+                    windowNumber: window.windowNumber,
+                    desktop: window.desktop
                 )
-            }
+            },
+            desktops: desktops
         )
     }
 }

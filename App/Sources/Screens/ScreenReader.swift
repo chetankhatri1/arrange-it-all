@@ -17,6 +17,12 @@ enum ScreenReader {
         }
     }
 
+    /// Each connected display's name ("DELL U4323QE", "Built-in Retina Display"), by its ID.
+    @MainActor
+    static func screenNames() -> [String: String] {
+        Dictionary(NSScreen.screens.map { (id(of: $0), $0.localizedName) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The display's UUID, which stays the same across reconnects and restarts.
     @MainActor
     private static func id(of screen: NSScreen) -> String {

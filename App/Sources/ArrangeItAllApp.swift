@@ -110,10 +110,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await DragTest.run(spec)
             }
         }
-        // Opens the Save Layout window as the menu does, and closes it after 20 s: ARRANGE_IT_ALL_SHOW_SAVE=1
-        if ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SHOW_SAVE"] == "1" {
-            saveLayoutWindow.present(inventory: WindowInventory.capture(), screens: ScreenReader.currentScreens(), library: library)
+        // Opens the Save window as the menu does, logs what it shows, and closes it:
+        // ARRANGE_IT_ALL_SHOW_SAVE=1 for Save Layout…, =all for Save All Desktops… (sweeps first).
+        if let mode = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SHOW_SAVE"], mode == "1" || mode == "all" {
             Task { @MainActor [weak self] in
+                guard let self else { return }
+                if mode == "all" {
+                    try? await Task.sleep(for: .seconds(1))
+                    let capture = await WindowInventory.captureAllDesktops()
+                    self.saveLayoutWindow.present(inventory: capture.inventory, screens: ScreenReader.currentScreens(),
+                                                  library: self.library, allDesktops: capture)
+                } else {
+                    self.saveLayoutWindow.present(inventory: WindowInventory.capture(), screens: ScreenReader.currentScreens(), library: self.library)
+                }
                 try? await Task.sleep(for: .seconds(2))
                 // Headings and app names as they are; each checkbox as ☑/☐ (window titles left out).
                 var lines: [String] = []
@@ -133,7 +142,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 walk(AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier), depth: 0)
                 log.notice("Save window: \(lines.joined(separator: " | "), privacy: .public)")
                 try? await Task.sleep(for: .seconds(1))
-                self?.saveLayoutWindow.closeForTesting()
+                self.saveLayoutWindow.closeForTesting()
+            }
+        }
+
+        // Saves everything "Save All Desktops…" ticks at first (all but strip windows), from every
+        // desktop: ARRANGE_IT_ALL_SAVE_ALL_TEST=<name>
+        if let name = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SAVE_ALL_TEST"] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                let capture = await WindowInventory.captureAllDesktops()
+                guard let self else { return }
+                let chosen = capture.inventory.windows.filter { !$0.inStrip }
+                let existing = self.library.layout(named: name)
+                let layout = SavedLayoutLibrary.makeLayout(id: existing?.id ?? UUID(), name: name, windows: chosen,
+                                                           screens: ScreenReader.currentScreens(), desktops: capture.desktops)
+                do {
+                    try self.library.upsert(layout)
+                    log.notice("Save all test: saved \(layout.windows.count) windows, stopped=\(String(describing: capture.sweep.stopped), privacy: .public), desktops=\(String(describing: layout.desktops), privacy: .public)")
+                } catch {
+                    log.error("Save all test failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
 
@@ -204,6 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let save = NSMenuItem(title: "Save Layout…", action: #selector(saveLayout), keyEquivalent: "")
         save.target = self
         items.append(save)
+        let saveAll = NSMenuItem(title: "Save All Desktops…", action: #selector(saveAllDesktops), keyEquivalent: "")
+        saveAll.target = self
+        items.append(saveAll)
 
         if !library.layouts.isEmpty {
             let submenu = NSMenu()
@@ -262,6 +294,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let inventory = WindowInventory.capture()
         let screens = ScreenReader.currentScreens()
         saveLayoutWindow.present(inventory: inventory, screens: screens, library: library)
+    }
+
+    /// Steps through every desktop of every screen (the screens slide, then come back), then opens
+    /// the Save window with what was found. Ignored while a sweep or a restore is running.
+    @objc private func saveAllDesktops() {
+        guard !DesktopSweeper.isRunning, !restorer.isRestoring else { return }
+        Task { @MainActor [weak self] in
+            let capture = await WindowInventory.captureAllDesktops()
+            guard let self else { return }
+            self.saveLayoutWindow.present(inventory: capture.inventory, screens: ScreenReader.currentScreens(), library: self.library,
+                                          allDesktops: capture)
+        }
     }
 
     private func showNotice(_ text: String) {
