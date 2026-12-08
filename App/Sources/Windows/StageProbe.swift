@@ -26,6 +26,9 @@ private enum log {
 /// After each action it logs the state whenever it changes, for 2.5 s. App names only, no titles.
 @MainActor
 enum StageProbe {
+    /// Set by the app: runs the menu's restore for a saved layout, for the `restore:<name>` step.
+    static var restore: ((String) async -> String)?
+
     static func run(_ spec: String) async {
         log.notice("Probe start: \(spec)")
         var last = state()
@@ -78,9 +81,11 @@ enum StageProbe {
                 }
                 let before = Set(WindowInventory.capture().windows.filter { !$0.inStrip }.map(\.app.name))
                 let t0 = Date()
-                var noteAt: [Int] = []
+                let notes = OSAllocatedUnfairLock(initialState: [Int]())
                 let observer = NSWorkspace.shared.notificationCenter.addObserver(
-                    forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in noteAt.append(Int(Date().timeIntervalSince(t0) * 1000)) }
+                    forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+                    notes.withLock { $0.append(Int(Date().timeIntervalSince(t0) * 1000)) }
+                }
                 let key: CGKeyCode = verb == "spaceleft" ? 123 : 124
                 for down in [true, false] {
                     let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
@@ -96,7 +101,11 @@ enum StageProbe {
                 }
                 NSWorkspace.shared.notificationCenter.removeObserver(observer)
                 CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: home, mouseButton: .left)?.post(tap: .cghidEventTap)
-                log.notice("Probe \(verb)\(name.isEmpty ? "" : " pointer on screen \(name)"): notifications at \(noteAt) ms; windows changed at \(changedAt.map { "\($0) ms" } ?? "never"); visible \(visible.sorted())")
+                log.notice("Probe \(verb)\(name.isEmpty ? "" : " pointer on screen \(name)"): notifications at \(notes.withLock { $0 }) ms; windows changed at \(changedAt.map { "\($0) ms" } ?? "never"); visible \(visible.sorted())")
+                continue
+            }
+            if verb == "restore" {
+                log.notice("Probe restore \(name): \(await restore?(name) ?? "no restore hook")")
                 continue
             }
             if verb == "flags" {
@@ -214,6 +223,20 @@ enum StageProbe {
                 count += 1
             }
             return "nudged \(count) windows down by 50"
+        case "shove":
+            // Moves the app's first showing window by 120,90 and shrinks it by 200x150, so a restore has work to do.
+            let onScreen = WindowInventory.onScreenWindows()
+            let windows = AXWindow.windows(ofPID: pid)
+            let readable = windows.compactMap { w in w.frame.map { (frame: $0, minimized: w.isMinimized) } }
+            guard readable.count == windows.count else { return "\(name): a window has no frame" }
+            let links = linkWindows(readable, pid: pid, onScreen: onScreen)
+            guard let index = links.firstIndex(where: { $0.isShowing }) else { return "no showing \(name) window" }
+            let f = readable[index].frame
+            var size = CGSize(width: max(400, f.width - 200), height: max(300, f.height - 150))
+            var origin = CGPoint(x: f.minX + 120, y: f.minY + 90)
+            let e1 = AXUIElementSetAttributeValue(windows[index].element, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+            let e2 = AXUIElementSetAttributeValue(windows[index].element, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
+            return "shoved \(name) window #\(links[index].number.map(String.init) ?? "-") from \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)): AXError \(e1.rawValue)/\(e2.rawValue)"
         case "move", "main":
             let onScreen = WindowInventory.onScreenWindows()
             let windows = AXWindow.windows(ofPID: pid)

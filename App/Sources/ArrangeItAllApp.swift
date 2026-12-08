@@ -71,6 +71,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Debug experiment on Stage Manager's strip: ARRANGE_IT_ALL_STAGE_PROBE=<steps>, see StageProbe
         if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_STAGE_PROBE"] {
+            StageProbe.restore = { [weak self] name in
+                guard let self, let layout = self.library.layout(named: name) else { return "no layout named \(name)" }
+                guard let plan = await self.restorer.restore(layout) else { return "restore returned nothing" }
+                return restoreSummary(plan, layoutName: layout.name) ?? "restored \(layout.name): everything placed"
+            }
             Task { await StageProbe.run(spec) }
         }
         // Lets the builder exercise saving without the window: saves what the window ticks at first
