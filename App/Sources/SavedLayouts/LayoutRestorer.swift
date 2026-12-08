@@ -193,23 +193,39 @@ final class LayoutRestorer {
         for screen in screens {
             let parkedHere = state.parkedWindows.filter { screen.frame.contains(centre($0.frame)) }
             guard !parkedHere.isEmpty, !state.showingFrames.contains(where: { screen.frame.contains(centre($0)) }) else { continue }
-            let entries = StageManager.stripEntries()
-            let here = entries.indices.filter { StageManager.display(of: entries[$0], in: screens)?.id == screen.id }
-            let plannable = StageManager.plannable(here.map { entries[$0] })
             let onThisStage = { parkedWanted().showingFrames.contains { screen.frame.contains(centre($0)) } }
-            if let local = setEntryToBringBack(entries: plannable, savedNumbers: savedNumbers, layoutPIDs: Set(parkedHere.map(\.pid))) {
-                let outcome = await StageManager.click(entries[here[local]], shift: false, home: home)
-                log.notice("Stage Manager: clicked the layout's set on a display: \(String(describing: outcome), privacy: .public)")
-                if outcome == .pointerMoved || outcome == .wrongTarget { return changed }
-                if outcome == .clicked, await waitFor(onThisStage) { changed = true }
-            } else if let id = parkedHere.first?.id {
-                // The strip lists only a set's top three windows, so a big set can hide the
-                // layout's. Raising one of its windows brings that set back (measured).
-                AXUIElementPerformAction(state.snapshot.axWindows[id].element, kAXRaiseAction as CFString)
-                let came = await waitFor(onThisStage)
-                changed = changed || came
-                log.notice("Stage Manager: raised a parked layout window on a display: \(came ? "its set came back" : "no change", privacy: .public)")
+            // This display's strip set holding most of the layout's windows, if the strip lists one.
+            func setHere() -> StageManager.Entry? {
+                let entries = StageManager.stripEntries()
+                let here = entries.indices.filter { StageManager.display(of: entries[$0], in: screens)?.id == screen.id }
+                let plannable = StageManager.plannable(here.map { entries[$0] })
+                return setEntryToBringBack(entries: plannable, savedNumbers: savedNumbers, layoutPIDs: Set(parkedHere.map(\.pid)))
+                    .map { entries[here[$0]] }
             }
+            var set = setHere()
+            if set == nil, let id = parkedHere.first?.id {
+                // The strip lists only a set's top three windows, so a big set can hide the layout's.
+                // Raising one of its windows brings that set back, or, when the app also shows a
+                // window on another display, brings the window to the front of its set, so the
+                // strip lists it and the set can be clicked (both measured).
+                AXUIElementPerformAction(state.snapshot.axWindows[id].element, kAXRaiseAction as CFString)
+                _ = await waitFor { onThisStage() || setHere() != nil }
+                if onThisStage() {
+                    changed = true
+                    log.notice("Stage Manager: raised a parked layout window on a display: its set came back")
+                } else {
+                    set = setHere()
+                    log.notice("Stage Manager: raised a parked layout window on a display: \(set == nil ? "no change" : "the strip lists its set now", privacy: .public)")
+                }
+            }
+            var outcome: StageManager.ClickOutcome?
+            if let set {
+                let result = await StageManager.click(set, shift: false, home: home)
+                outcome = result
+                log.notice("Stage Manager: clicked the layout's set on a display: \(String(describing: result), privacy: .public)")
+            }
+            if outcome == .pointerMoved || outcome == .wrongTarget { return changed }
+            if outcome == .clicked, await waitFor(onThisStage) { changed = true }
             state = parkedWanted()
         }
         // Nothing of the layout on any stage, and no set to click: activating the first app with

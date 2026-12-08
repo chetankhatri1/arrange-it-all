@@ -131,10 +131,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.saveLayoutWindow.closeForTesting()
             }
         }
-        // Runs the menu's restore for a saved layout: ARRANGE_IT_ALL_RESTORE_TEST=<name>
-        if let name = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_RESTORE_TEST"], let layout = library.layout(named: name) {
+        // Runs the menu's restore for a saved layout: ARRANGE_IT_ALL_RESTORE_TEST=<name>[|<ms>]; with <ms>,
+        // the pointer is nudged that long into the restore, as if someone moved the mouse.
+        if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_RESTORE_TEST"],
+           let layout = library.layout(named: String(spec.split(separator: "|")[0])) {
+            let nudgeAfter = spec.split(separator: "|").dropFirst().first.flatMap { Int($0) }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
+                if let nudgeAfter {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(nudgeAfter))
+                        let at = CGEvent(source: nil)?.location ?? .zero
+                        let target = CGPoint(x: at.x + 60, y: at.y + 60)
+                        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: target, mouseButton: .left)?.post(tap: .cghidEventTap)
+                        log.notice("Restore test: nudged the pointer from \(Int(at.x)),\(Int(at.y)) to \(Int(target.x)),\(Int(target.y))")
+                    }
+                }
                 guard let self, let plan = await self.restorer.restore(layout) else { return }
                 log.notice("Restore test: done")
                 if let text = restoreSummary(plan, layoutName: layout.name) { self.showNotice(text) }

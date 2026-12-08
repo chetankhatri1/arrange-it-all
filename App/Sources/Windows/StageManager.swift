@@ -112,11 +112,9 @@ enum StageManager {
                 || (checkButtons && NSEvent.pressedMouseButtons != 0)
         }
         if userMoved() { return .pointerMoved }
-        var postedShift = false
+        // Shift needs no clearing afterwards: it reads as held only until the next event and is
+        // released within 0.3 s on its own (measured 8 Dec 2026).
         defer {
-            // Synthetic events built from the system's event state have carried a Shift over
-            // (measured once, before flags were set explicitly), so clear Shift after a Shift-click.
-            if postedShift { clearModifiers() }
             // Position only: the button state may not have caught up with our own mouseUp yet.
             if !userMoved(checkButtons: false) { post(.mouseMoved, at: home, shift: false) }
         }
@@ -163,7 +161,6 @@ enum StageManager {
             return .wrongTarget
         }
         if userMoved() { return .pointerMoved }   // the hit test takes a moment
-        postedShift = shift
         post(.leftMouseDown, at: point, shift: shift)
         try? await Task.sleep(for: .milliseconds(50))
         post(.leftMouseUp, at: point, shift: shift)
@@ -203,13 +200,6 @@ enum StageManager {
 
     private static func pointer() -> CGPoint {
         CGEvent(source: nil)?.location ?? .zero
-    }
-
-    private static func clearModifiers() {
-        guard let event = CGEvent(source: CGEventSource(stateID: .hidSystemState)) else { return }
-        event.type = .flagsChanged
-        event.flags = []
-        event.post(tap: .cghidEventTap)
     }
 
     private static func post(_ type: CGEventType, at point: CGPoint, shift: Bool) {

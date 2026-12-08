@@ -108,6 +108,16 @@ enum StageProbe {
             return "AXError \(error.rawValue) on entry at \(entry.frame.map { "\(Int($0.minX)),\(Int($0.minY))" } ?? "-")"
         case "activate":
             return "activate() returned \(app.activate())"
+        case "hide":
+            return "hide() returned \(NSRunningApplication(processIdentifier: pid)?.hide() ?? false)"
+        case "raiseshown":
+            let onScreen = WindowInventory.onScreenWindows()
+            let windows = AXWindow.windows(ofPID: pid)
+            let readable = windows.compactMap { w in w.frame.map { (frame: $0, minimized: w.isMinimized) } }
+            let links = linkWindows(readable, pid: pid, onScreen: onScreen)
+            guard let index = links.firstIndex(where: { $0.isShowing }) else { return "no showing \(name) window" }
+            let error = AXUIElementPerformAction(windows[index].element, kAXRaiseAction as CFString)
+            return "AXRaise on showing window \(index): AXError \(error.rawValue)"
         case "raise":
             let onScreen = WindowInventory.onScreenWindows()
             let windows = AXWindow.windows(ofPID: pid)
