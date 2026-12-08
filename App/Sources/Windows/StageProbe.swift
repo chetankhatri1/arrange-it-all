@@ -66,6 +66,39 @@ enum StageProbe {
                 }
                 continue
             }
+            if verb == "spaceleft" || verb == "spaceright" {
+                // ⌃← / ⌃→ as the keyboard sends them, with the pointer on screen <arg> if given;
+                // logs when the Space change notification and the visible windows change.
+                let screens = ScreenReader.currentScreens()
+                let home = CGEvent(source: nil)?.location ?? .zero
+                if let i = Int(name), screens.indices.contains(i) {
+                    let f = screens[i].frame
+                    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: f.midX, y: f.midY), mouseButton: .left)?.post(tap: .cghidEventTap)
+                    try? await Task.sleep(for: .milliseconds(150))
+                }
+                let before = Set(WindowInventory.capture().windows.filter { !$0.inStrip }.map(\.app.name))
+                let t0 = Date()
+                var noteAt: [Int] = []
+                let observer = NSWorkspace.shared.notificationCenter.addObserver(
+                    forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in noteAt.append(Int(Date().timeIntervalSince(t0) * 1000)) }
+                let key: CGKeyCode = verb == "spaceleft" ? 123 : 124
+                for down in [true, false] {
+                    let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
+                    event?.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
+                    event?.post(tap: .cghidEventTap)
+                }
+                var changedAt: Int?
+                var visible = before
+                for _ in 0..<20 {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    visible = Set(WindowInventory.capture().windows.filter { !$0.inStrip }.map(\.app.name))
+                    if changedAt == nil, visible != before { changedAt = Int(Date().timeIntervalSince(t0) * 1000) }
+                }
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: home, mouseButton: .left)?.post(tap: .cghidEventTap)
+                log.notice("Probe \(verb)\(name.isEmpty ? "" : " pointer on screen \(name)"): notifications at \(noteAt) ms; windows changed at \(changedAt.map { "\($0) ms" } ?? "never"); visible \(visible.sorted())")
+                continue
+            }
             if verb == "flags" {
                 let hid = CGEventSource.flagsState(.hidSystemState)
                 let session = CGEventSource.flagsState(.combinedSessionState)
