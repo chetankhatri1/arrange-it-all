@@ -47,16 +47,17 @@ public struct WindowMatches: Equatable, Sendable {
 /// window-server number) first, then exact title, then a close title, then the order of the
 /// app's windows. Each live window is used at most once;
 /// live windows left over are not touched.
-/// `existingNumbers`: every window number the window server lists now, parked windows included.
-/// A saved window whose number still exists can only be that window, so live windows with a
-/// different known number are ruled out for it; a saved number that no longer exists (the app
-/// restarted) rules nothing out.
-public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbers: Set<Int> = []) -> WindowMatches {
+/// `existingNumbers`: every window number the window server lists now, parked windows included,
+/// with the bundle ID of the app that owns it. A saved window whose number still exists and still
+/// belongs to its app can only be that window, so live windows with a different known number are
+/// ruled out for it. A saved number that no longer exists, or now belongs to another app (numbers
+/// start again after a restart), rules nothing out.
+public func matchWindows(saved: [SavedWindow], live: [LiveWindow], existingNumbers: [Int: String] = [:]) -> WindowMatches {
     var pairs: [Int: Int] = [:]   // saved index → live id
     var used = Set<Int>()         // live ids
 
     func unused(for window: SavedWindow) -> [LiveWindow] {
-        let stillExists = window.windowNumber.map(existingNumbers.contains) ?? false
+        let stillExists = window.windowNumber.map { existingNumbers[$0] == window.bundleID } ?? false
         return live.filter { candidate in
             candidate.bundleID == window.bundleID && !used.contains(candidate.id)
                 && !(stillExists && candidate.windowNumber != nil && candidate.windowNumber != window.windowNumber)

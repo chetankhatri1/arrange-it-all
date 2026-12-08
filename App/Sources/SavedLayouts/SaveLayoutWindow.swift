@@ -7,12 +7,12 @@ import SwiftUI
 final class SaveLayoutWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
-    /// `inventory` and `screens` must be captured before this is called: showing the window
-    /// activates this app, which changes focus and window order.
     #if DEBUG
     func closeForTesting() { window?.close() }
     #endif
 
+    /// `inventory` and `screens` must be captured before this is called: showing the window
+    /// activates this app, which changes focus and window order.
     func present(inventory: Inventory, screens: [ScreenInfo], library: SavedLayoutLibrary) {
         window?.close()
         let captured = inventory.windows

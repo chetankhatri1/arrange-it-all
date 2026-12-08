@@ -58,12 +58,19 @@ private func live(_ id: Int, _ app: String, _ title: String, _ index: Int) -> Li
     let live = [LiveWindow(id: 1, bundleID: "grok", title: "Grok Build", indexInApp: 0, isMinimized: false, windowNumber: 7),
                 LiveWindow(id: 2, bundleID: "grok", title: "Grok Build", indexInApp: 1, isMinimized: false, windowNumber: nil)]
     // Window 5 still exists (the window server lists it), so window 7 is another window.
-    #expect(matchWindows(saved: saved, live: live, existingNumbers: [5, 7]).matches == [WindowMatch(savedIndex: 0, liveID: 2)])
+    #expect(matchWindows(saved: saved, live: live, existingNumbers: [5: "grok", 7: "grok"]).matches == [WindowMatch(savedIndex: 0, liveID: 2)])
 }
 
 @Test func staleWindowNumbersDoNotBlockMatchingByTitle() {   // after the app restarted, every window has a new number
     let saved = [SavedWindow(bundleID: "grok", appName: "Grok Build", title: "Grok Build", indexInApp: 0, screenID: "mbp",
                              relativeFrame: .zero, absoluteFrame: .zero, isMinimized: false, windowNumber: 5)]
     let live = [LiveWindow(id: 1, bundleID: "grok", title: "Grok Build", indexInApp: 0, isMinimized: false, windowNumber: 7)]
-    #expect(matchWindows(saved: saved, live: live, existingNumbers: [7]).matches == [WindowMatch(savedIndex: 0, liveID: 1)])
+    #expect(matchWindows(saved: saved, live: live, existingNumbers: [7: "grok"]).matches == [WindowMatch(savedIndex: 0, liveID: 1)])
+}
+
+@Test func aSavedNumberNowOwnedByAnotherAppRulesNothingOut() {   // numbers start again after a restart
+    let saved = [SavedWindow(bundleID: "grok", appName: "Grok Build", title: "Grok Build", indexInApp: 0, screenID: "mbp",
+                             relativeFrame: .zero, absoluteFrame: .zero, isMinimized: false, windowNumber: 5)]
+    let live = [LiveWindow(id: 1, bundleID: "grok", title: "Grok Build", indexInApp: 0, isMinimized: false, windowNumber: 7)]
+    #expect(matchWindows(saved: saved, live: live, existingNumbers: [5: "chrome", 7: "grok"]).matches == [WindowMatch(savedIndex: 0, liveID: 1)])
 }

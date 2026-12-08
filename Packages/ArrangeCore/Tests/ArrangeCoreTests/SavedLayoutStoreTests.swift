@@ -62,3 +62,15 @@ private let sample = SavedLayout(
     #expect(layouts.first?.windows.first?.windowNumber == nil)
     #expect(layouts.first?.windows.first?.title == "zsh")
 }
+
+@Test func windowNumbersFromBeforeAnAppStartedAreDropped() {   // its windows have new numbers now
+    let saved = Date(timeIntervalSince1970: 1_000)
+    let window = { (bundle: String, number: Int?) in
+        SavedWindow(bundleID: bundle, appName: bundle, title: "t", indexInApp: 0, screenID: "s",
+                    relativeFrame: .zero, absoluteFrame: .zero, isMinimized: false, windowNumber: number)
+    }
+    let layout = SavedLayout(id: UUID(), name: "Work", createdAt: saved, screens: [],
+                             windows: [window("restarted", 5), window("running", 6), window("unknown", 7)])
+    let launched = ["restarted": saved.addingTimeInterval(60), "running": saved.addingTimeInterval(-60)]
+    #expect(withStaleWindowNumbersDropped(layout, launchDates: launched).windows.map(\.windowNumber) == [nil, 6, 7])
+}

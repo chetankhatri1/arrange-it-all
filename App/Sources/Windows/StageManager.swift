@@ -27,6 +27,8 @@ enum StageManager {
         let windowIDs: [Int]
         /// Where the thumbnail is, in global top-left coordinates; off-screen while the strip is tucked away.
         let frame: CGRect?
+        /// The frame of the strip's Stage Manager space (`sm.space`): the display the strip belongs to.
+        let spaceFrame: CGRect?
     }
 
     /// Every strip's entries, across all displays (each display has its own stage and strip).
@@ -38,7 +40,13 @@ enum StageManager {
         collect(AXUIElementCreateApplication(manager.processIdentifier), identifier: "sm.strip", depth: 0, into: &strips)
         if strips.isEmpty { log.notice("Stage Manager strip not found") }
         return strips.flatMap { strip in
-            children(of: strip)
+            var parent: CFTypeRef?
+            AXUIElementCopyAttributeValue(strip, kAXParentAttribute as CFString, &parent)
+            let space = parent.flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+            let spaceFrame = space.flatMap { group in
+                group.point(kAXPositionAttribute).flatMap { origin in group.size(kAXSizeAttribute).map { CGRect(origin: origin, size: $0) } }
+            }
+            return children(of: strip)
                 .filter { $0.string(kAXRoleAttribute) == kAXButtonRole }
                 .map { button in
                     var value: CFTypeRef?
@@ -47,7 +55,8 @@ enum StageManager {
                     let frame = button.point(kAXPositionAttribute).flatMap { origin in
                         button.size(kAXSizeAttribute).map { CGRect(origin: origin, size: $0) }
                     }
-                    return Entry(element: button, title: button.string(kAXTitleAttribute) ?? "", windowIDs: ids, frame: frame)
+                    return Entry(element: button, title: button.string(kAXTitleAttribute) ?? "", windowIDs: ids, frame: frame,
+                                 spaceFrame: spaceFrame)
                 }
         }
     }
@@ -74,17 +83,22 @@ enum StageManager {
         case entryNotShown
         /// Something other than this entry was under the click point; nothing was clicked.
         case wrongTarget
-        /// The pointer moved under us: someone is using the mouse. Nothing was clicked.
+        /// Someone is using the mouse: the pointer isn't where this restore left it, or a button
+        /// is down. Nothing was clicked.
         case pointerMoved
     }
+
+    /// Where the pointer is now. A restore notes it once and passes it to every click.
+    static func pointerLocation() -> CGPoint { pointer() }
 
     /// Clicks a strip entry the way a person would, since its Accessibility actions do nothing
     /// (measured, see the spike notes): a click makes the set the stage, a Shift-click adds its
     /// front window to the stage. A tucked-away strip is revealed by sliding the pointer to the
-    /// display's left edge. Nothing is clicked unless the entry itself is under the click point
-    /// and the pointer is where this code left it. The pointer goes back where it was.
-    static func click(_ entry: Entry, shift: Bool) async -> ClickOutcome {
-        let home = pointer()
+    /// display's left edge. Nothing is clicked unless the entry itself is under the click point,
+    /// no mouse button is down, and the pointer is where this code left it: at `home`, the
+    /// position the restore noted before its first click, so moving the mouse between two clicks
+    /// counts too. The pointer goes back to `home`, unless someone moved it.
+    static func click(_ entry: Entry, shift: Bool, home: CGPoint) async -> ClickOutcome {
         var expected = home
         func moveTo(_ point: CGPoint) {
             post(.mouseMoved, at: point, shift: false)
@@ -92,9 +106,16 @@ enum StageManager {
         }
         func userMoved() -> Bool {
             let now = pointer()
-            return abs(now.x - expected.x) > 2 || abs(now.y - expected.y) > 2
+            return abs(now.x - expected.x) > 2 || abs(now.y - expected.y) > 2 || NSEvent.pressedMouseButtons != 0
         }
-        defer { if !userMoved() { post(.mouseMoved, at: home, shift: false) } }
+        if userMoved() { return .pointerMoved }
+        var postedShift = false
+        defer {
+            // A Shift-click leaves Shift set in the system's event state (measured: a later click
+            // built from that state came out Shift-clicked), so always clear it.
+            if postedShift { clearModifiers() }
+            if !userMoved() { post(.mouseMoved, at: home, shift: false) }
+        }
 
         let screens = ScreenReader.currentScreens()
         func onScreen(_ frame: CGRect) -> Bool {
@@ -137,6 +158,8 @@ enum StageManager {
             log.error("Stage Manager: something other than the strip entry is under the click point; not clicking")
             return .wrongTarget
         }
+        if userMoved() { return .pointerMoved }   // the hit test takes a moment
+        postedShift = shift
         post(.leftMouseDown, at: point, shift: shift)
         try? await Task.sleep(for: .milliseconds(50))
         post(.leftMouseUp, at: point, shift: shift)
@@ -147,6 +170,11 @@ enum StageManager {
     /// The display whose strip holds this entry: the one it's on, or, while the strip is tucked
     /// away, the one whose left edge it sits beyond.
     static func display(of entry: Entry, in screens: [ScreenInfo]) -> ScreenInfo? {
+        // The strip's own space says which display it is on; a tucked-away entry's position
+        // can fall inside the display to its left.
+        if let space = entry.spaceFrame, let screen = screens.first(where: { $0.frame.contains(CGPoint(x: space.midX, y: space.midY)) }) {
+            return screen
+        }
         guard let frame = entry.frame else { return nil }
         let centre = CGPoint(x: frame.midX, y: frame.midY)
         return screens.first { $0.frame.contains(centre) }
@@ -171,6 +199,13 @@ enum StageManager {
 
     private static func pointer() -> CGPoint {
         CGEvent(source: nil)?.location ?? .zero
+    }
+
+    private static func clearModifiers() {
+        guard let event = CGEvent(source: CGEventSource(stateID: .hidSystemState)) else { return }
+        event.type = .flagsChanged
+        event.flags = []
+        event.post(tap: .cghidEventTap)
     }
 
     private static func post(_ type: CGEventType, at point: CGPoint, shift: Bool) {

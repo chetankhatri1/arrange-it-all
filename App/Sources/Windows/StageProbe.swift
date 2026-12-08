@@ -58,6 +58,20 @@ enum StageProbe {
                 log.notice("Probe ids \(name): AX=[\(ax.joined(separator: " | "))] CG=[\(cg.joined(separator: ", "))] entries=\(entries)")
                 continue
             }
+            if verb == "spaces" {
+                let screens = ScreenReader.currentScreens()
+                for entry in StageManager.stripEntries() {
+                    let display = StageManager.display(of: entry, in: screens)
+                    log.notice("Probe space: \(entry.title) frame=\(String(describing: entry.frame)) space=\(String(describing: entry.spaceFrame)) display=\(display.map { "\($0.frame)" } ?? "nil")")
+                }
+                continue
+            }
+            if verb == "flags" {
+                let hid = CGEventSource.flagsState(.hidSystemState)
+                let session = CGEventSource.flagsState(.combinedSessionState)
+                log.notice("Probe flags: hid shift=\(hid.contains(.maskShift)) session shift=\(session.contains(.maskShift)) (hid raw \(hid.rawValue), session raw \(session.rawValue))")
+                continue
+            }
             if verb == "look" {
                 log.notice("Probe look: \(state())")
                 continue
@@ -107,7 +121,7 @@ enum StageProbe {
             guard let entry = StageManager.stripEntries().first(where: { $0.windowIDs.contains { owners[$0] == pid } }) else {
                 return "no strip entry holds a \(name) window"
             }
-            return "\(verb) (guarded): \(await StageManager.click(entry, shift: verb == "shift"))"
+            return "\(verb) (guarded): \(await StageManager.click(entry, shift: verb == "shift", home: StageManager.pointerLocation()))"
         case "reveal":
             let owners = windowOwners()
             guard let entry = StageManager.stripEntries().first(where: { $0.windowIDs.contains { owners[$0] == pid } }), let f0 = entry.frame else {

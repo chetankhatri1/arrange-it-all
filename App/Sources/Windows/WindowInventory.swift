@@ -34,10 +34,21 @@ enum WindowInventory {
         NSWorkspace.shared.runningApplications.map(info)
     }
 
-    /// Every window number the window server lists now, on any desktop, parked windows included.
-    static func allWindowNumbers() -> Set<Int> {
+    /// Every window number the window server lists now, on any desktop, parked windows included,
+    /// with the bundle ID of the app owning it.
+    static func windowOwners() -> [Int: String] {
+        let bundles = Dictionary(NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleIdentifier.map { (app.processIdentifier, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
-        return Set(all.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue })
+        var owners: [Int: String] = [:]
+        for window in all {
+            if let number = (window[kCGWindowNumber as String] as? NSNumber)?.intValue,
+               let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, let bundle = bundles[pid] {
+                owners[number] = bundle
+            }
+        }
+        return owners
     }
 
     static func onScreenWindows() -> [OnScreenWindow] {
@@ -73,7 +84,8 @@ enum WindowInventory {
 
     /// The windows on the current desktop plus minimised ones, for regular apps other than
     /// this one. Full-screen windows and apps without a bundle ID are left out. With Stage
-    /// Manager on, that is the windows on the stage: windows parked in the strip are left out.
+    /// Manager on, windows that aren't showing are included too, marked `inStrip`: windows parked
+    /// in the strip, and also the windows of hidden apps, which can't be told apart from them.
     static func capture() -> Inventory {
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let screens = ScreenReader.currentScreens()

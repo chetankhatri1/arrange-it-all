@@ -104,7 +104,7 @@ public func appsWithVisibleWindows(_ windows: [OnScreenWindow], apps: [RunningAp
 /// What a restore will do (spec §5.5), from snapshots of the current state. `parked` holds
 /// live windows still in Stage Manager's strip: they are reported, not moved.
 public func planRestore(layout: SavedLayout, screens: [ScreenInfo], apps: [RunningAppInfo], live: [LiveWindow],
-                        visibleAppPIDs: Set<Int32>, launchFailures: [String: LaunchFailure], parked: Set<Int> = [], existingNumbers: Set<Int> = []) -> RestorePlan {
+                        visibleAppPIDs: Set<Int32>, launchFailures: [String: LaunchFailure], parked: Set<Int> = [], existingNumbers: [Int: String] = [:]) -> RestorePlan {
     let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let result = matchWindows(saved: layout.windows, live: live, existingNumbers: existingNumbers)
 

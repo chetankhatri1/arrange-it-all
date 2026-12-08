@@ -63,3 +63,16 @@ public struct SavedLayout: Codable, Equatable, Identifiable, Sendable {
         self.windows = windows
     }
 }
+
+/// The layout with the window numbers dropped for apps that started after it was saved: their
+/// windows have new numbers, and an old one could now name another window. Apps with no known
+/// launch date keep theirs.
+public func withStaleWindowNumbersDropped(_ layout: SavedLayout, launchDates: [String: Date]) -> SavedLayout {
+    let windows = layout.windows.map { window -> SavedWindow in
+        guard let launched = launchDates[window.bundleID], launched > layout.createdAt, window.windowNumber != nil else { return window }
+        return SavedWindow(bundleID: window.bundleID, appName: window.appName, title: window.title, indexInApp: window.indexInApp,
+                           screenID: window.screenID, relativeFrame: window.relativeFrame, absoluteFrame: window.absoluteFrame,
+                           isMinimized: window.isMinimized, windowNumber: nil)
+    }
+    return SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens, windows: windows)
+}
