@@ -128,3 +128,40 @@ private func dellDesktops(_ count: Int) -> [SavedScreenDesktops] {
     #expect(run.elsewhere.isEmpty)
     #expect(run.covered == [false, true, true, true])
 }
+
+/// Review H3: desktop 2's windows were all closed and the desktops rearranged. The screen still has
+/// four desktops, so none has gone.
+@Test func aDesktopWhoseWindowsWereClosedIsNotGone() {
+    let run = restore([saved("x", "X", 10, desktop: 1), saved("cal", "Calendar", 200, desktop: 2),
+                       saved("y", "Y", 30, desktop: 3), saved("z", "Z", 40, desktop: 4)],
+                      desktops: dellDesktops(4),
+                      visits: [("dell", 1, [("y", "Y", 30, 0)]), ("dell", 2, [("x", "X", 10, 0)]), ("dell", 3, []),
+                               ("dell", 4, [("z", "Z", 40, 0)])])
+    #expect(run.progress.missing(layout: run.layout, connected: ["dell"], counts: ["dell": 4]).isEmpty)
+}
+
+/// A desktop removed since: reported if none of its windows turned up, not if they did (they're
+/// reported as on another desktop instead).
+@Test func aRemovedDesktopIsReportedUnlessItsWindowsTurnedUp() {
+    let windows = [saved("a", "A", 1, desktop: 1), saved("b", "B", 2, desktop: 2), saved("c", "C", 3, desktop: 3)]
+    let gone = restore(windows, desktops: dellDesktops(3), visits: [("dell", 1, [("a", "A", 1, 0)]), ("dell", 2, [("b", "B", 2, 0)])])
+    #expect(gone.progress.missing(layout: gone.layout, connected: ["dell"], counts: ["dell": 2]) == [key("dell", 3)])
+    let moved = restore(windows, desktops: dellDesktops(3),
+                        visits: [("dell", 1, [("a", "A", 1, 0)]), ("dell", 2, [("b", "B", 2, 0), ("c", "C", 3, 0)])])
+    #expect(moved.progress.missing(layout: moved.layout, connected: ["dell"], counts: ["dell": 2]).isEmpty)
+    #expect(moved.elsewhere == ["c"])
+}
+
+/// Review H5 (Review Focus 3): saved undocked, the laptop's four desktops; now docked, they sit on
+/// the 43" after its own desktop, and the laptop has one. The windows found are arranged where they
+/// are and reported once; only the desktop none of whose windows turned up is reported gone.
+@Test func dockedDesktopsAreReportedOnce() {
+    let run = restore([saved("a", "A", 1, desktop: 1, screen: "mbp"), saved("b", "B", 2, desktop: 2, screen: "mbp"),
+                       saved("c", "C", 3, desktop: 3, screen: "mbp"), saved("d", "D", nil, desktop: 4, screen: "mbp")],
+                      desktops: [SavedScreenDesktops(screenID: "mbp", count: 4, reached: [1, 2, 3, 4])],
+                      screens: [mbp, dell],
+                      visits: [("dell", 1, []), ("dell", 2, [("a", "A", 1, 0)]), ("dell", 3, [("b", "B", 2, 0)]),
+                               ("dell", 4, [("c", "C", 3, 0)]), ("dell", 5, [("d", "Untitled", 99, 0)]), ("mbp", 1, [])])
+    #expect(run.elsewhere == ["a", "b", "c"])
+    #expect(run.progress.missing(layout: run.layout, connected: ["mbp", "dell"], counts: ["dell": 5, "mbp": 1]) == [key("mbp", 4)])
+}

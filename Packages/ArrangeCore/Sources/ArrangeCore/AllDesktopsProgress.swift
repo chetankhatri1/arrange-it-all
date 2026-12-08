@@ -69,6 +69,6 @@ public struct AllDesktopsProgress: Sendable {
     /// After a full sweep: saved desktops of connected screens that have gone. `counts`: how many
     /// desktops the sweep found on each screen.
     public func missing(layout: SavedLayout, connected: Set<String>, counts: [String: Int]) -> [DesktopKey] {
-        missingDesktops(layout: layout, claimed: claimed, connected: connected)
+        goneDesktops(layout: layout, found: placed.union(leftInStrip), connected: connected, counts: counts)
     }
 }

@@ -44,7 +44,9 @@ private func outcome(placed: Int, desktops: Int, elsewhereApps: [String] = [], s
                              windows: [window("dell", 2), window("dell", 4), window("mbp", 2)],
                              desktops: [SavedScreenDesktops(screenID: "dell", count: 4, reached: [1, 2, 3, 4]),
                                         SavedScreenDesktops(screenID: "mbp", count: 2, reached: [1, 2])])
-    #expect(missingDesktops(layout: layout, claimed: [DesktopKey(screenID: "dell", number: 2)], connected: ["dell"])
+    // The 43" now has 3 desktops. Desktop 2's window turned up, desktop 4's didn't; desktops 1 and
+    // 3 were empty; the laptop isn't connected.
+    #expect(goneDesktops(layout: layout, found: [0], connected: ["dell"], counts: ["dell": 3])
             == [DesktopKey(screenID: "dell", number: 4)])
 }
 

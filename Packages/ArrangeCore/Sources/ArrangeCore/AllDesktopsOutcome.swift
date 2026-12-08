@@ -23,13 +23,22 @@ public struct AllDesktopsOutcome: Equatable, Sendable {
     }
 }
 
-/// Saved desktops of connected screens that held windows but that no visited desktop was taken
-/// to be: they have gone, for example after desktops were removed. A disconnected screen's
+/// Saved desktops that have gone: on a connected screen that now has fewer desktops than when
+/// saved (`counts`: desktops found per screen), they held windows and none of them turned up
+/// (`found`: saved indices placed or found in the strip). A desktop whose windows did turn up
+/// isn't listed: the windows are reported where they were found. A disconnected screen's
 /// desktops aren't listed; its windows follow the missing-screen rule.
-public func missingDesktops(layout: SavedLayout, claimed: Set<DesktopKey>, connected: Set<String>) -> [DesktopKey] {
-    Set(layout.windows.compactMap(\.desktopKey))
-        .filter { connected.contains($0.screenID) && !claimed.contains($0) }
-        .sorted()
+public func goneDesktops(layout: SavedLayout, found: Set<Int>, connected: Set<String>, counts: [String: Int]) -> [DesktopKey] {
+    let savedCounts = Dictionary((layout.desktops ?? []).map { ($0.screenID, $0.count) }, uniquingKeysWith: { first, _ in first })
+    let windowsByDesktop = Dictionary(grouping: layout.windows.indices.compactMap { index in
+        layout.windows[index].desktopKey.map { (key: $0, index: index) }
+    }, by: \.key)
+    return windowsByDesktop.compactMap { key, windows -> DesktopKey? in
+        guard connected.contains(key.screenID), let now = counts[key.screenID], let then = savedCounts[key.screenID],
+              now < then, !windows.contains(where: { found.contains($0.index) }) else { return nil }
+        return key
+    }
+    .sorted()
 }
 
 /// The apps to hide after a restore across desktops (Stage Manager off): those showing on the
