@@ -42,8 +42,8 @@ public struct DesktopVisitPlan: Equatable, Sendable {
 }
 
 /// Plans one visited desktop (spec "Restore"): match the windows here by number and title against
-/// every saved window not yet placed, claim a saved desktop, then match by index order only among
-/// that desktop's windows. Windows are placed on the screen they're on: a window found on another
+/// every saved window not yet placed and claim a saved desktop by them; then keep the matches by
+/// number, match that desktop's own windows by title and index order, and the rest by title only. Windows are placed on the screen they're on: a window found on another
 /// connected screen than its saved one gets the same relative place there. `liveScreenIDs` maps
 /// a live window's id to the screen it is on now.
 public func planDesktopVisit(layout: SavedLayout, screenID: String, position: Int, screens: [ScreenInfo], live: [LiveWindow],
@@ -55,17 +55,30 @@ public func planDesktopVisit(layout: SavedLayout, screenID: String, position: In
     let claimed = claimDesktop(screenID: screenID, position: position,
                                strongMatches: strong.matches.compactMap { layout.windows[$0.savedIndex].desktopKey },
                                unclaimed: unclaimed)
-    let ownWindows: Set<Int> = claimed.map { key in remaining.filter { layout.windows[$0].desktopKey == key } } ?? []
-    let result = matchWindows(saved: layout.windows, live: live, existingNumbers: existingNumbers,
-                              considered: remaining, indexOrderOnly: ownWindows)
-
     let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    // A window found by its number is the same window, wherever it was saved.
+    let byNumber = strong.matches.filter { match in
+        layout.windows[match.savedIndex].windowNumber.map { liveByID[match.liveID]?.windowNumber == $0 } ?? false
+    }
+    // Then this desktop's own saved windows, by title and then index order; then the rest, by title
+    // only, among the windows still unmatched: a title shared with a window saved on another desktop
+    // ("New Tab") mustn't take one of this desktop's windows.
+    let ownWindows: Set<Int> = claimed.map { key in remaining.filter { layout.windows[$0].desktopKey == key } } ?? []
+    var usedLive = Set(byNumber.map(\.liveID))
+    let numbered = Set(byNumber.map(\.savedIndex))
+    let own = matchWindows(saved: layout.windows, live: live.filter { !usedLive.contains($0.id) }, existingNumbers: existingNumbers,
+                           considered: ownWindows.subtracting(numbered))
+    usedLive.formUnion(own.matches.map(\.liveID))
+    let others = matchWindows(saved: layout.windows, live: live.filter { !usedLive.contains($0.id) }, existingNumbers: existingNumbers,
+                              considered: remaining.subtracting(ownWindows).subtracting(numbered), indexOrderOnly: [])
+    let matches = (byNumber + own.matches + others.matches).sorted { $0.savedIndex < $1.savedIndex }
+
     let connected = Set(screens.map(\.id))
     var moves: [PlannedMove] = []
     var placed: [Int] = []
     var elsewhere: [Int] = []
     var inStrip: [Int] = []
-    for match in result.matches {
+    for match in matches {
         guard !parked.contains(match.liveID) else {
             inStrip.append(match.savedIndex)
             continue

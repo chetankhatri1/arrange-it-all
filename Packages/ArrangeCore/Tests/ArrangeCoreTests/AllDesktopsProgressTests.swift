@@ -1,0 +1,71 @@
+import CoreGraphics
+import Foundation
+import Testing
+import ArrangeCore
+
+// Whole restores across desktops, visit by visit, through the bookkeeping the app uses.
+// Scenarios from the final review of the all-desktops branch (8 Dec 2026).
+
+private func key(_ screen: String, _ number: Int) -> DesktopKey { DesktopKey(screenID: screen, number: number) }
+
+private let dell = ScreenInfo(id: "dell", frame: CGRect(x: 0, y: 0, width: 3840, height: 2160),
+                              visibleFrame: CGRect(x: 0, y: 0, width: 3840, height: 2160))
+private let mbp = ScreenInfo(id: "mbp", frame: CGRect(x: 0, y: 2160, width: 1800, height: 1169),
+                             visibleFrame: CGRect(x: 0, y: 2199, width: 1800, height: 1130))
+
+private func saved(_ bundle: String, _ title: String, _ number: Int?, desktop: Int?, screen: String = "dell", index: Int = 0) -> SavedWindow {
+    SavedWindow(bundleID: bundle, appName: bundle, title: title, indexInApp: index, screenID: screen,
+                relativeFrame: CGRect(x: 0, y: 0, width: 0.5, height: 1), absoluteFrame: .zero, isMinimized: false,
+                windowNumber: number, desktop: desktop)
+}
+
+/// A live window: app, title, window number, index in its app.
+private typealias Live = (bundle: String, title: String, number: Int?, index: Int)
+
+private struct Run {
+    let layout: SavedLayout
+    var progress: AllDesktopsProgress
+    var claims: [DesktopKey?] = []
+    var covered: [Bool] = []
+    var elsewhere: [String] { progress.elsewhere.map { layout.windows[$0].appName } }
+}
+
+private func restore(_ windows: [SavedWindow], desktops: [SavedScreenDesktops], screens: [ScreenInfo] = [dell],
+                     visits: [(screen: String, position: Int, live: [Live])]) -> Run {
+    let layout = SavedLayout(id: UUID(), name: "All", createdAt: Date(timeIntervalSince1970: 0), screens: [], windows: windows,
+                             desktops: desktops)
+    var numbers: [Int: String] = [:]
+    for visit in visits { for window in visit.live { if let number = window.number { numbers[number] = window.bundle } } }
+    var run = Run(layout: layout, progress: AllDesktopsProgress(layout: layout))
+    for visit in visits {
+        let live = visit.live.enumerated().map { LiveWindow(id: $0.offset, bundleID: $0.element.bundle, title: $0.element.title,
+                                                            indexInApp: $0.element.index, isMinimized: false, windowNumber: $0.element.number) }
+        let plan = run.progress.plan(layout: layout, screenID: visit.screen, position: visit.position, screens: screens, live: live,
+                                     liveScreenIDs: Dictionary(uniqueKeysWithValues: live.map { ($0.id, visit.screen) }), parked: [],
+                                     existingNumbers: numbers)
+        run.claims.append(plan.claimed)
+        run.covered.append(run.progress.covers(plan))
+        run.progress.record(plan)
+    }
+    return run
+}
+
+private func dellDesktops(_ count: Int) -> [SavedScreenDesktops] {
+    [SavedScreenDesktops(screenID: "dell", count: count, reached: Array(1...count))]
+}
+
+/// Review H4b: Chrome restarted, so window numbers are stale and only titles match. Desktop 1's
+/// second window now shows "New Tab", the title of a window saved on desktop 3.
+@Test func aSameTitleOnAnotherDesktopDoesNotTakeThisDesktopsWindow() {
+    let run = restore([saved("chrome", "Inbox - Gmail", nil, desktop: 1, index: 0),
+                       saved("chrome", "Calendar - Week", nil, desktop: 1, index: 1),
+                       saved("chrome", "Docs - Design", nil, desktop: 3, index: 2),
+                       saved("chrome", "New Tab", nil, desktop: 3, index: 3)],
+                      desktops: dellDesktops(3),
+                      visits: [("dell", 1, [("chrome", "Inbox (3) - Gmail", nil, 0), ("chrome", "New Tab", nil, 1)]),
+                               ("dell", 2, []),
+                               ("dell", 3, [("chrome", "Docs - Design", nil, 2), ("chrome", "New Tab", nil, 3)])])
+    #expect(run.claims == [key("dell", 1), key("dell", 2), key("dell", 3)])
+    #expect(run.progress.placed == [0, 1, 2, 3])
+    #expect(run.elsewhere.isEmpty)
+}
