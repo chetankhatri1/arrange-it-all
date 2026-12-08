@@ -10,7 +10,9 @@ struct SaveLayoutView: View {
     struct AppGroup: Identifiable {
         let id: String
         let appName: String
-        let rows: [Row]
+        /// Windows parked in Stage Manager's strip: listed separately and not ticked at first.
+        let inStrip: Bool
+        var rows: [Row]
     }
 
     let groups: [AppGroup]
@@ -29,7 +31,7 @@ struct SaveLayoutView: View {
         self.stageManagerOn = stageManagerOn
         self.onCancel = onCancel
         self.onSave = onSave
-        _selected = State(initialValue: Set(groups.flatMap { $0.rows.map(\.id) }))
+        _selected = State(initialValue: Set(groups.filter { !$0.inStrip }.flatMap { $0.rows.map(\.id) }))
     }
 
     private var canSave: Bool {
@@ -51,15 +53,15 @@ struct SaveLayoutView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(groups) { group in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(group.appName).font(.subheadline.bold())
-                                ForEach(group.rows) { row in
-                                    Toggle(row.label, isOn: binding(for: row.id))
-                                        .toggleStyle(.checkbox)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
+                        ForEach(groups.filter { !$0.inStrip }) { group in
+                            groupView(group)
+                        }
+                        if groups.contains(where: \.inStrip) {
+                            Text("In Stage Manager's strip")
+                                .font(.headline)
+                                .padding(.top, 6)
+                            ForEach(groups.filter(\.inStrip)) { group in
+                                groupView(group)
                             }
                         }
                     }
@@ -69,7 +71,7 @@ struct SaveLayoutView: View {
             }
 
             if stageManagerOn {
-                Text("Stage Manager is on, so only the windows on the stage are listed. Restoring brings them back onto one stage.")
+                Text("Stage Manager is on. Windows on the stage are ticked; tick any from the strip to add them. Restoring brings the ticked windows onto one stage, briefly using the pointer to click the strip.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -92,6 +94,18 @@ struct SaveLayoutView: View {
         .padding(20)
         .frame(width: 420)
         .onAppear { nameFocused = true }
+    }
+
+    private func groupView(_ group: AppGroup) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(group.appName).font(.subheadline.bold())
+            ForEach(group.rows) { row in
+                Toggle(row.label, isOn: binding(for: row.id))
+                    .toggleStyle(.checkbox)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
     }
 
     private func binding(for id: Int) -> Binding<Bool> {

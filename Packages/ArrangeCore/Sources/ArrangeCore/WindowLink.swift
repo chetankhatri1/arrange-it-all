@@ -56,37 +56,6 @@ public func isOnCurrentDesktop(_ frame: CGRect, minimized: Bool, pid: Int32, onS
     minimized || !linked(frame, pid: pid, onScreen: onScreen).isEmpty
 }
 
-/// Which entries of Stage Manager's strip to bring onto the stage. Each entry is titled with
-/// its set's front window, without a trailing " - <app name>" and sometimes shortened in the
-/// middle with "…". For each app, in order,
-/// the first entry whose title matches one of that app's window titles; each entry once.
-public func stripEntriesToStage(entryTitles: [String], appWindowTitles: [[String]]) -> [Int] {
-    // The strip leaves out a trailing " - <app name>", so try the title with and without it.
-    func forms(_ title: String) -> [String] {
-        let separators = [" - ", " — ", " – "]
-        let cuts = separators.compactMap { title.range(of: $0, options: .backwards)?.lowerBound }
-        guard let cut = cuts.max() else { return [title] }
-        return [title, String(title[..<cut])]
-    }
-    func matches(_ entry: String, _ title: String) -> Bool {
-        forms(title).contains { matchesForm(entry, $0) }
-    }
-    func matchesForm(_ entry: String, _ title: String) -> Bool {
-        if entry == title { return true }
-        let parts = entry.split(separator: "…", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return false }
-        let head = String(parts[0]), tail = String(parts[1])
-        return title.count > head.count + tail.count && title.hasPrefix(head) && title.hasSuffix(tail)
-    }
-    var chosen: [Int] = []
-    for titles in appWindowTitles {
-        guard let index = entryTitles.indices.first(where: { entry in titles.contains { matches(entryTitles[entry], $0) } }),
-              !chosen.contains(index)
-        else { continue }
-        chosen.append(index)
-    }
-    return chosen
-}
 
 /// Layout apps that are running but have no window here and none on another desktop, so a
 /// restore should ask them for a new window. Once each, in first-appearance order.

@@ -16,6 +16,8 @@ struct CapturedWindow {
     let screen: ScreenInfo
     /// The window server's number, when the window could be linked to exactly one.
     let windowNumber: Int?
+    /// Parked in Stage Manager's strip rather than on a stage.
+    let inStrip: Bool
 }
 
 struct Inventory {
@@ -70,6 +72,8 @@ enum WindowInventory {
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let screens = ScreenReader.currentScreens()
         let onScreen = onScreenWindows()
+        // With Stage Manager on, windows parked in the strip are on this desktop too.
+        let stageManager = StageManager.isOn
         var windows: [CapturedWindow] = []
         var unreadable: [String] = []
         for app in NSWorkspace.shared.runningApplications
@@ -85,11 +89,11 @@ enum WindowInventory {
                 return (index, window, frame, window.isMinimized)
             }
             let links = linkWindows(readable.map { ($0.frame, $0.minimized) }, pid: app.processIdentifier, onScreen: onScreen)
-            for (item, link) in zip(readable, links) where link.isShowing {
+            for (item, link) in zip(readable, links) where link.isShowing || stageManager {
                 guard let screen = screenContaining(CGPoint(x: item.frame.midX, y: item.frame.midY), in: screens) ?? screens.first else { continue }
                 windows.append(CapturedWindow(window: item.window, app: appInfo, bundleID: bundleID, title: item.window.title,
                                               frame: item.frame, isMinimized: item.minimized, indexInApp: item.index, screen: screen,
-                                              windowNumber: link.number))
+                                              windowNumber: link.number, inStrip: !link.isShowing))
             }
         }
         return Inventory(windows: windows, unreadableApps: unreadable)

@@ -58,7 +58,7 @@ final class LayoutRestorer {
         //    then look again: on stage, every window can be identified exactly.
         var plan = makePlan(layout, snapshot, failures: failures, stageManager: stageManager, parked: [])
         if stageManager {
-            if await bringOntoStage(plan, snapshot) {
+            if await buildStage(layout, layoutBundles, failures: failures) {
                 snapshot = gather(layoutBundles, stageManager: stageManager)
             }
             // Windows still in the strip can't be placed; they are reported instead.
@@ -77,6 +77,16 @@ final class LayoutRestorer {
             let bounds = (screenContaining(centre, in: screens) ?? screens.first)?.visibleFrame ?? move.frame
             WindowMover.move(window, to: move.frame, within: bounds)
             await Task.yield()
+        }
+
+        // Check where the windows ended up: some apps refuse a size or position.
+        let missed = plan.moves.filter { move in
+            guard let frame = snapshot.axWindows[move.liveID].frame else { return true }
+            return abs(frame.minX - move.frame.minX) > 2 || abs(frame.minY - move.frame.minY) > 2
+                || abs(frame.width - move.frame.width) > 2 || abs(frame.height - move.frame.height) > 2
+        }
+        if !missed.isEmpty {
+            log.notice("Restore: \(missed.count) of \(plan.moves.count) windows are not exactly where the layout puts them")
         }
 
         // 6. Hide the other apps (never with Stage Manager on: the plan's hide list is empty).
@@ -121,38 +131,113 @@ final class LayoutRestorer {
         return snapshot
     }
 
-    /// Brings the strip sets holding the plan's parked windows onto the stage: the first one
-    /// replaces the stage if no layout window is on it yet, the rest are added. The strip is
-    /// read again before each step because it changes. True if anything was brought.
-    private func bringOntoStage(_ plan: RestorePlan, _ snapshot: Snapshot) async -> Bool {
-        let movedIDs = plan.moves.map(\.liveID)
-        var apps: [String] = []
-        for id in movedIDs where snapshot.parked.contains(id) && !apps.contains(snapshot.live[id].bundleID) {
-            apps.append(snapshot.live[id].bundleID)
-        }
-        guard !apps.isEmpty else { return false }
-        log.notice("Stage Manager: \(snapshot.parked.count) layout-app windows parked; bringing \(apps.count) apps onto the stage")
-        var replaceStage = !movedIDs.contains { !snapshot.parked.contains($0) && !snapshot.live[$0].isMinimized }
-        var brought = false
-        for bundleID in apps {
-            let titles = snapshot.live.filter { $0.bundleID == bundleID }.map(\.title)
-            let entries = StageManager.stripEntries()
-            guard let index = stripEntriesToStage(entryTitles: entries.map(\.title), appWindowTitles: [titles]).first else {
-                continue   // already on stage with an earlier set, or not in the strip
+    /// Makes the stage hold the layout's windows, by clicking Stage Manager's strip like a person:
+    /// if none is on a stage yet, the set holding most of them is clicked (it comes back whole,
+    /// replacing the stage); then each app with windows still parked gets its entry Shift-clicked,
+    /// which adds one window per click. Every click is checked by looking again. Clicking stops
+    /// for good if the pointer moves under it. True if the stage changed.
+    private func buildStage(_ layout: SavedLayout, _ layoutBundles: Set<String>, failures: [String: LaunchFailure]) async -> Bool {
+        let savedNumbers = Set(layout.windows.compactMap(\.windowNumber))
+        // The planned windows that are parked, per pid, in layout order.
+        func parkedWanted() -> (snapshot: Snapshot, byPID: [(pid: Int32, parked: Int, showing: Int)], showingFrames: [CGRect]) {
+            let snapshot = gather(layoutBundles, stageManager: true)
+            let plan = makePlan(layout, snapshot, failures: failures, stageManager: true, parked: [])
+            var byPID: [(pid: Int32, parked: Int, showing: Int)] = []
+            let showingFrames = plan.moves.filter { !snapshot.parked.contains($0.liveID) && !$0.unminimize }
+                .compactMap { snapshot.axWindows[$0.liveID].frame }
+            for move in plan.moves {
+                guard let pid = pid(of: snapshot.live[move.liveID].bundleID) else { continue }
+                let isParked = snapshot.parked.contains(move.liveID)
+                if let i = byPID.firstIndex(where: { $0.pid == pid }) {
+                    if isParked { byPID[i].parked += 1 } else { byPID[i].showing += 1 }
+                } else {
+                    byPID.append((pid, isParked ? 1 : 0, isParked ? 0 : 1))
+                }
             }
-            if replaceStage {
-                log.notice("Stage Manager: bringing strip entry \(index) of \(entries.count) to the stage")
-                StageManager.bringToStage(entries[index])
-                replaceStage = false
+            return (snapshot, byPID, showingFrames)
+        }
+        func showingCount(_ pid: Int32) -> Int {
+            parkedWanted().byPID.first { $0.pid == pid }?.showing ?? 0
+        }
+        func waitFor(_ condition: () -> Bool) async -> Bool {
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(200))
+                if condition() { return true }
+            }
+            return false
+        }
+
+        var state = parkedWanted()
+        guard state.byPID.contains(where: { $0.parked > 0 }) else { return false }
+        let layoutPIDs = Set(state.byPID.map(\.pid))
+        var changed = false
+
+        // 1. No layout window on the stage of the display whose strip holds the layout's set:
+        //    bring that set back (each display has its own stage and strip).
+        let screens = ScreenReader.currentScreens()
+        let entries = StageManager.stripEntries()
+        let setIndex = setEntryToBringBack(entries: StageManager.plannable(entries), savedNumbers: savedNumbers, layoutPIDs: layoutPIDs)
+        let setDisplay = setIndex.flatMap { StageManager.display(of: entries[$0], in: screens) }
+        let onThatStage = state.showingFrames.contains { frame in
+            setDisplay.map { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) } ?? true
+        }
+        if !onThatStage {
+            if let index = setIndex {
+                let outcome = await StageManager.click(entries[index], shift: false)
+                log.notice("Stage Manager: clicked the layout's set: \(String(describing: outcome), privacy: .public)")
+                if outcome == .pointerMoved || outcome == .wrongTarget { return false }
+                if outcome == .clicked, await waitFor({ parkedWanted().byPID.contains { $0.showing > 0 } }) {
+                    changed = true
+                }
+            }
+            if !changed, state.showingFrames.isEmpty,
+               let first = state.byPID.first(where: { $0.parked > 0 }), let app = NSRunningApplication(processIdentifier: first.pid) {
+                // No entry, or the click didn't take: activating the app also makes its set the stage.
+                app.activate()
+                changed = await waitFor({ parkedWanted().byPID.contains { $0.showing > 0 } })
+                log.notice("Stage Manager: activated the first layout app: \(changed ? "on stage" : "no change", privacy: .public)")
+            }
+            state = parkedWanted()
+        }
+
+        // 2. Add the windows still parked, one Shift-click at a time.
+        var givenUp: Set<Int32> = []
+        var clicks = 0
+        while clicks < 12, let next = state.byPID.first(where: { $0.parked > 0 && !givenUp.contains($0.pid) }) {
+            var entries = StageManager.stripEntries()
+            var index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries), savedNumbers: savedNumbers)
+            if index == nil, next.showing == 0 {
+                // A parked window outside any set gets an entry of its own when raised. (With the
+                // app already on stage, raising would replace the stage instead, so not then.)
+                if let id = state.snapshot.parked.first(where: { pid(of: state.snapshot.live[$0].bundleID) == next.pid }) {
+                    AXUIElementPerformAction(state.snapshot.axWindows[id].element, kAXRaiseAction as CFString)
+                    try? await Task.sleep(for: .milliseconds(600))
+                    entries = StageManager.stripEntries()
+                    index = entryToAdd(pid: next.pid, entries: StageManager.plannable(entries), savedNumbers: savedNumbers)
+                }
+            }
+            guard let index else {
+                log.notice("Stage Manager: no strip entry is fronted by a parked layout app; leaving it")
+                givenUp.insert(next.pid)
+                continue
+            }
+            let before = next.showing
+            let outcome = await StageManager.click(entries[index], shift: true)
+            clicks += 1
+            log.notice("Stage Manager: Shift-clicked an entry: \(String(describing: outcome), privacy: .public)")
+            if outcome == .pointerMoved || outcome == .wrongTarget { break }
+            if outcome == .clicked, await waitFor({ showingCount(next.pid) > before }) {
+                changed = true
             } else {
-                log.notice("Stage Manager: adding strip entry \(index) of \(entries.count) to the stage")
-                StageManager.addToStage(entries[index])
+                givenUp.insert(next.pid)
             }
-            brought = true
-            try? await Task.sleep(for: .milliseconds(700))   // Stage Manager animates the change
+            state = parkedWanted()
         }
-        if !brought { log.notice("Stage Manager: no strip entry matched the layout's parked windows") }
-        return brought
+        return changed
+    }
+
+    private func pid(of bundleID: String) -> Int32? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
     }
 
     private func openAll(_ bundleIDs: [String]) async -> [String: LaunchFailure] {

@@ -17,10 +17,11 @@ final class SaveLayoutWindow: NSObject, NSWindowDelegate {
         for (index, item) in captured.enumerated() {
             let title = item.title.isEmpty ? "Untitled" : item.title
             let row = SaveLayoutView.Row(id: index, label: item.isMinimized ? "\(title) (minimised)" : title)
-            if let at = groups.firstIndex(where: { $0.id == item.bundleID }) {
-                groups[at] = SaveLayoutView.AppGroup(id: item.bundleID, appName: groups[at].appName, rows: groups[at].rows + [row])
+            let groupID = item.inStrip ? item.bundleID + " strip" : item.bundleID
+            if let at = groups.firstIndex(where: { $0.id == groupID }) {
+                groups[at].rows.append(row)
             } else {
-                groups.append(SaveLayoutView.AppGroup(id: item.bundleID, appName: item.app.name, rows: [row]))
+                groups.append(SaveLayoutView.AppGroup(id: groupID, appName: item.app.name, inStrip: item.inStrip, rows: [row]))
             }
         }
 

@@ -69,21 +69,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowDump.write()
             WindowInventory.logInventory()
         }
-        // Debug experiment on Stage Manager's strip: ARRANGE_IT_ALL_STAGE_PROBE=look | press:<n> | add:<n>
+        // Debug experiment on Stage Manager's strip: ARRANGE_IT_ALL_STAGE_PROBE=<steps>, see StageProbe
         if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_STAGE_PROBE"] {
             Task { await StageProbe.run(spec) }
         }
-        // Lets the builder exercise saving without the window: saves every captured window.
-        if let name = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SAVE_TEST"] {
+        // Lets the builder exercise saving without the window: saves what the window ticks at first
+        // (everything but windows in Stage Manager's strip), optionally only some apps:
+        // ARRANGE_IT_ALL_SAVE_TEST=<name>[|App,App…[|<screen index>[|App,App… whose strip windows to add]]]
+        if let spec = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_SAVE_TEST"] {
+            let parts = spec.split(separator: "|").map(String.init)
+            let name = parts[0]
+            let apps = parts.count > 1 && !parts[1].isEmpty ? Set(parts[1].split(separator: ",").map(String.init)) : nil
+            let screenID = parts.count > 2 ? Int(parts[2]).flatMap { i in ScreenReader.currentScreens().indices.contains(i) ? ScreenReader.currentScreens()[i].id : nil } : nil
+            let stripApps = parts.count > 3 ? Set(parts[3].split(separator: ",").map(String.init)) : []
             let inventory = WindowInventory.capture()
+            let chosen = inventory.windows.filter { window in
+                (window.inStrip ? stripApps.contains(window.app.name) : (apps?.contains(window.app.name) ?? true))
+                    && (screenID.map { window.screen.id == $0 } ?? true)
+            }
             let existing = library.layout(named: name)
-            let layout = SavedLayoutLibrary.makeLayout(id: existing?.id ?? UUID(), name: name, windows: inventory.windows,
+            let layout = SavedLayoutLibrary.makeLayout(id: existing?.id ?? UUID(), name: name, windows: chosen,
                                                        screens: ScreenReader.currentScreens())
             do {
                 try library.upsert(layout)
                 log.notice("Save test: saved \(layout.windows.count) windows; library has \(self.library.layouts.count) layouts")
             } catch {
                 log.error("Save test failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        // Runs the menu's restore for a saved layout: ARRANGE_IT_ALL_RESTORE_TEST=<name>
+        if let name = ProcessInfo.processInfo.environment["ARRANGE_IT_ALL_RESTORE_TEST"], let layout = library.layout(named: name) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let plan = await self.restorer.restore(layout) else { return }
+                log.notice("Restore test: done")
+                if let text = restoreSummary(plan, layoutName: layout.name) { self.showNotice(text) }
             }
         }
         #endif

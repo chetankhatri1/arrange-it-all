@@ -38,11 +38,31 @@ enum StageProbe {
                 try? await Task.sleep(for: .milliseconds(Int(name) ?? 1000))
                 continue
             }
+            if verb == "ids", let app = app(named: name) {
+                let pid = app.processIdentifier
+                let onScreen = WindowInventory.onScreenWindows()
+                let readable = AXWindow.windows(ofPID: pid).compactMap { w in w.frame.map { (frame: $0, minimized: w.isMinimized) } }
+                let links = linkWindows(readable, pid: pid, onScreen: onScreen)
+                let ax = zip(readable, links).map { "\(Int($0.0.frame.minX)),\(Int($0.0.frame.minY)) \(Int($0.0.frame.width))x\(Int($0.0.frame.height)) \($0.1.isShowing ? "shown" : "parked") #\($0.1.number.map(String.init) ?? "-")" }
+                let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+                let cg = all.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }
+                    .compactMap { w -> String? in
+                        guard let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue,
+                              let b = w[kCGWindowBounds as String] as? [String: Any],
+                              let rect = CGRect(dictionaryRepresentation: b as CFDictionary), rect.width >= 60 else { return nil }
+                        let on = (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true
+                        return "#\(n) \(Int(rect.width))x\(Int(rect.height))\(on ? " on" : "")"
+                    }
+                let owners = windowOwners()
+                let entries = StageManager.stripEntries().filter { $0.windowIDs.contains { owners[$0] == pid } }.map { "\($0.windowIDs)" }
+                log.notice("Probe ids \(name): AX=[\(ax.joined(separator: " | "))] CG=[\(cg.joined(separator: ", "))] entries=\(entries)")
+                continue
+            }
             if verb == "look" {
                 log.notice("Probe look: \(state())")
                 continue
             }
-            let outcome = perform(verb, app: name)
+            let outcome = await perform(verb, app: name)
             log.notice("Probe step \(step): \(outcome)")
             let start = Date()
             while Date().timeIntervalSince(start) < 2.5 {
@@ -61,7 +81,7 @@ enum StageProbe {
         NSWorkspace.shared.runningApplications.first { $0.activationPolicy == .regular && $0.localizedName == name }
     }
 
-    private static func perform(_ verb: String, app name: String) -> String {
+    private static func perform(_ verb: String, app name: String) async -> String {
         guard let app = app(named: name) else { return "no running app named \(name)" }
         let pid = app.processIdentifier
         switch verb {
@@ -79,50 +99,64 @@ enum StageProbe {
             let windows = AXWindow.windows(ofPID: pid)
             let readable = windows.compactMap { w in w.frame.map { (frame: $0, minimized: w.isMinimized) } }
             let links = linkWindows(readable, pid: pid, onScreen: onScreen)
-            guard let index = links.firstIndex(where: { !$0.isShowing }) else { return "no parked \(name) window" }
+            guard let index = links.firstIndex(where: { !$0.isShowing }) ?? (verb == "raise" ? links.indices.first : nil) else { return "no \(name) window" }
             let error = AXUIElementPerformAction(windows[index].element, kAXRaiseAction as CFString)
             return "AXRaise on window \(index): AXError \(error.rawValue)"
         case "shift", "click":
             let owners = windowOwners()
-            let holds: (StageManager.Entry) -> Bool = { $0.windowIDs.contains { owners[$0] == pid } }
-            guard var entry = StageManager.stripEntries().first(where: holds), var frame = entry.frame else {
+            guard let entry = StageManager.stripEntries().first(where: { $0.windowIDs.contains { owners[$0] == pid } }) else {
                 return "no strip entry holds a \(name) window"
             }
-            let screens = ScreenReader.currentScreens()
-            let home = CGEvent(source: nil)?.location ?? .zero
-            let visible: (CGRect) -> Bool = { f in screens.contains { $0.frame.contains(CGPoint(x: f.midX, y: f.midY)) } }
-            var revealed = false
-            if !visible(frame) {
-                // Tucked away: the strip slides in when the pointer reaches the display's left edge.
-                guard let screen = screens.first(where: { $0.frame.minY <= frame.midY && frame.midY < $0.frame.maxY && $0.frame.minX > frame.minX }) else {
-                    return "entry off-screen and no display to its right"
-                }
-                // Slide in from 80 pt out, then hold at the edge, nudging, until the strip shows (up to 1.5 s).
-                for step in stride(from: 80.0, through: 0.0, by: -8.0) {
-                    post(.mouseMoved, at: CGPoint(x: screen.frame.minX + step, y: frame.midY), shift: false)
-                    Thread.sleep(forTimeInterval: 0.02)
-                }
-                var shown: StageManager.Entry?
-                for tick in 0..<15 {
-                    post(.mouseMoved, at: CGPoint(x: screen.frame.minX, y: frame.midY + Double(tick % 2)), shift: false)
-                    Thread.sleep(forTimeInterval: 0.1)
-                    if let e = StageManager.stripEntries().first(where: holds), let f = e.frame, visible(f) { shown = e; break }
-                }
-                guard let again = shown, let f = again.frame else {
-                    post(.mouseMoved, at: home, shift: false)
-                    return "strip did not slide in"
-                }
-                entry = again; frame = f; revealed = true
+            return "\(verb) (guarded): \(await StageManager.click(entry, shift: verb == "shift"))"
+        case "reveal":
+            let owners = windowOwners()
+            guard let entry = StageManager.stripEntries().first(where: { $0.windowIDs.contains { owners[$0] == pid } }), let f0 = entry.frame else {
+                return "no entry"
             }
-            let point = CGPoint(x: frame.midX, y: frame.midY)
-            post(.mouseMoved, at: point, shift: false)
-            Thread.sleep(forTimeInterval: 0.15)
-            post(.leftMouseDown, at: point, shift: verb == "shift")
-            Thread.sleep(forTimeInterval: 0.05)
-            post(.leftMouseUp, at: point, shift: verb == "shift")
-            Thread.sleep(forTimeInterval: 0.1)
-            post(.mouseMoved, at: home, shift: false)
-            return "\(verb)-clicked entry at \(Int(point.x)),\(Int(point.y))\(revealed ? " after revealing the strip" : "")"
+            let home = CGEvent(source: nil)?.location ?? .zero
+            func move(_ p: CGPoint) {
+                CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+            }
+            for step in stride(from: 80.0, through: 0.0, by: -8.0) {
+                move(CGPoint(x: step, y: f0.midY)); try? await Task.sleep(for: .milliseconds(20))
+            }
+            var lines: [String] = []
+            for tick in 0..<15 {
+                move(CGPoint(x: 0, y: f0.midY + Double(tick % 2)))
+                try? await Task.sleep(for: .milliseconds(100))
+                let e = StageManager.stripEntries().first { $0.windowIDs == entry.windowIDs }
+                guard let f = e?.frame else { lines.append("gone"); continue }
+                var hit: AXUIElement?
+                AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(f.midX), Float(f.midY), &hit)
+                var hitPID: pid_t = 0
+                if let hit { AXUIElementGetPid(hit, &hitPID) }
+                lines.append("x=\(Int(f.minX)) hit=\(hit.flatMap { $0.string(kAXRoleAttribute) } ?? "-")/\(hitPID)")
+            }
+            move(home)
+            return lines.joined(separator: " ; ")
+        case "hit":
+            let owners = windowOwners()
+            guard let entry = StageManager.stripEntries().first(where: { $0.windowIDs.contains { owners[$0] == pid } }), let f = entry.frame else {
+                return "no entry"
+            }
+            var hit: AXUIElement?
+            let error = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(f.midX), Float(f.midY), &hit)
+            guard let hit else { return "hit test error \(error.rawValue)" }
+            var hitPID: pid_t = 0
+            AXUIElementGetPid(hit, &hitPID)
+            return "at \(Int(f.midX)),\(Int(f.midY)): role=\(hit.string(kAXRoleAttribute) ?? "-") pid=\(hitPID) isEntry=\(CFEqual(hit, entry.element))"
+        case "nudge":
+            let onScreen = WindowInventory.onScreenWindows()
+            let windows = AXWindow.windows(ofPID: pid)
+            let readable = windows.compactMap { w in w.frame.map { (frame: $0, minimized: w.isMinimized) } }
+            let links = linkWindows(readable, pid: pid, onScreen: onScreen)
+            var count = 0
+            for (index, link) in links.enumerated() where link.isShowing {
+                var origin = CGPoint(x: readable[index].frame.minX, y: readable[index].frame.minY + 50)
+                AXUIElementSetAttributeValue(windows[index].element, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
+                count += 1
+            }
+            return "nudged \(count) windows down by 50"
         case "move", "main":
             let onScreen = WindowInventory.onScreenWindows()
             let windows = AXWindow.windows(ofPID: pid)
@@ -146,7 +180,7 @@ enum StageProbe {
     private static func post(_ type: CGEventType, at point: CGPoint, shift: Bool) {
         guard let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type,
                                   mouseCursorPosition: point, mouseButton: .left) else { return }
-        if shift { event.flags = .maskShift }
+        event.flags = shift ? .maskShift : []
         event.post(tap: .cghidEventTap)
     }
 
