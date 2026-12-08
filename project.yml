@@ -1,0 +1,35 @@
+name: ArrangeItAll
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+packages:
+  ArrangeCore:
+    path: Packages/ArrangeCore
+targets:
+  ArrangeItAll:
+    type: application
+    platform: macOS
+    sources:
+      - App/Sources
+    dependencies:
+      - package: ArrangeCore
+    info:
+      path: App/Info.plist
+      properties:
+        LSUIElement: true
+        CFBundleDisplayName: "Arrange It All"
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: "MIT License"
+    settings:
+      base:
+        PRODUCT_NAME: "Arrange It All"
+        PRODUCT_MODULE_NAME: ArrangeItAll
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.chetankhatri1.ArrangeItAll
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
