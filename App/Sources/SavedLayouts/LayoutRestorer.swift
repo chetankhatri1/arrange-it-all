@@ -100,26 +100,16 @@ final class LayoutRestorer {
         await unhideApps(layoutBundles)
 
         var layout = withStaleWindowNumbersDropped(saved, launchDates: Self.launchDates())
-        let reached = Dictionary((layout.desktops ?? []).map { ($0.screenID, Set($0.reached)) }, uniquingKeysWith: { first, _ in first })
-        var unclaimed = Set(layout.windows.compactMap(\.desktopKey))
-        for screen in layout.desktops ?? [] where screen.count > 0 {
-            for number in 1...screen.count { unclaimed.insert(DesktopKey(screenID: screen.screenID, number: number)) }
-        }
-        var claimed = Set<DesktopKey>()
-        var placed = Set<Int>()
-        var elsewhere: [Int] = []
-        var leftInStrip = Set<Int>()
-        var desktopsArranged = 0
+        var progress = AllDesktopsProgress(layout: layout)
         var covered = Set<Int32>()
         var failures: [String: LaunchFailure] = [:]
         var opened = Set<String>()
 
         let sweep = await DesktopSweeper.sweep(screens: screens) { screen, position in
             @MainActor func planHere(_ snapshot: Snapshot, parked: Set<Int>) -> DesktopVisitPlan {
-                planDesktopVisit(layout: layout, screenID: screen.id, position: position, screens: screens, live: snapshot.live,
-                                 liveScreenIDs: Dictionary(uniqueKeysWithValues: snapshot.live.map { ($0.id, screen.id) }),
-                                 parked: parked, alreadyPlaced: placed, unclaimed: unclaimed,
-                                 existingNumbers: WindowInventory.windowOwners())
+                progress.plan(layout: layout, screenID: screen.id, position: position, screens: screens, live: snapshot.live,
+                              liveScreenIDs: Dictionary(uniqueKeysWithValues: snapshot.live.map { ($0.id, screen.id) }),
+                              parked: parked, existingNumbers: WindowInventory.windowOwners())
             }
             var snapshot = gather(layoutBundles, stageManager: stageManager, on: screen)
             var visit = planHere(snapshot, parked: snapshot.parked)
@@ -127,7 +117,7 @@ final class LayoutRestorer {
             // Open the apps this desktop's saved windows need: not running, or running with no
             // window anywhere. Each app at most once per restore; it opens on this desktop.
             if let key = visit.claimed {
-                let wanted = layout.windows.indices.filter { !placed.contains($0) && layout.windows[$0].desktopKey == key }
+                let wanted = layout.windows.indices.filter { !progress.placed.contains($0) && layout.windows[$0].desktopKey == key }
                 let here = SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens,
                                        windows: wanted.map { layout.windows[$0] })
                 let running = WindowInventory.runningApps()
@@ -162,17 +152,10 @@ final class LayoutRestorer {
 
             if DesktopSweeper.userTookOverDuringVisit || DesktopSweeper.desktopChangedDuringVisit { return false }
             await perform(visit.moves, snapshot)
-            placed.formUnion(visit.placed)
-            elsewhere += visit.elsewhere
-            leftInStrip.formUnion(visit.inStrip)
-            if !visit.moves.isEmpty { desktopsArranged += 1 }
-            if let key = visit.claimed {
-                unclaimed.remove(key)
-                claimed.insert(key)
-                if !stageManager, reached[key.screenID]?.contains(key.number) == true {
-                    let showing = WindowInventory.onScreenWindows().filter { screen.frame.contains(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY)) }
-                    covered.formUnion(appsWithVisibleWindows(showing, apps: WindowInventory.runningApps(), selfPID: selfPID))
-                }
+            progress.record(visit)
+            if !stageManager, progress.covers(visit) {
+                let showing = WindowInventory.onScreenWindows().filter { screen.frame.contains(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY)) }
+                covered.formUnion(appsWithVisibleWindows(showing, apps: WindowInventory.runningApps(), selfPID: selfPID))
             }
             log.notice("Restore: desktop \(position) of \(screen.id.prefix(8), privacy: .public) taken as \(visit.claimed.map { "\($0.screenID.prefix(8)) \($0.number)" } ?? "none", privacy: .public): \(visit.moves.count) placed, \(visit.elsewhere.count) from elsewhere, \(visit.inStrip.count) left in the strip")
             return true
@@ -187,9 +170,9 @@ final class LayoutRestorer {
                 skipped.append(SkippedApp(appName: window.appName, reason: failure == .notInstalled ? .notInstalled : .noWindow))
                 continue
             }
-            let unplaced = layout.windows.indices.filter { layout.windows[$0].bundleID == window.bundleID && !placed.contains($0) }
-            let inStrip = unplaced.filter(leftInStrip.contains)
-            let rest = unplaced.filter { !leftInStrip.contains($0) }
+            let unplaced = layout.windows.indices.filter { layout.windows[$0].bundleID == window.bundleID && !progress.placed.contains($0) }
+            let inStrip = unplaced.filter(progress.leftInStrip.contains)
+            let rest = unplaced.filter { !progress.leftInStrip.contains($0) }
             let elsewhereNow = rest.filter { index in layout.windows[index].windowNumber.map { existing[$0] == window.bundleID } ?? false }
             if !inStrip.isEmpty { skipped.append(SkippedApp(appName: window.appName, reason: .stillInStrip(inStrip.count))) }
             if rest.count > elsewhereNow.count {
@@ -197,7 +180,8 @@ final class LayoutRestorer {
             }
             if !elsewhereNow.isEmpty { skipped.append(SkippedApp(appName: window.appName, reason: .onAnotherDesktop(elsewhereNow.count))) }
         }
-        let missing = sweep.stopped == nil ? missingDesktops(layout: layout, claimed: claimed, connected: Set(screens.map(\.id))) : []
+        let counts = Dictionary(sweep.screens.map { ($0.screenID, $0.count) }, uniquingKeysWith: { first, _ in first })
+        let missing = sweep.stopped == nil ? progress.missing(layout: layout, connected: Set(screens.map(\.id)), counts: counts) : []
 
         // Hide the other apps showing on the desktops the layout covers (Stage Manager off only).
         let layoutPIDs = Set(WindowInventory.runningApps().filter { $0.bundleID.map(layoutBundles.contains) ?? false }.map(\.pid))
@@ -206,8 +190,9 @@ final class LayoutRestorer {
             NSRunningApplication(processIdentifier: pid)?.hide()
         }
 
-        log.notice("Restored a layout across desktops: stageManager=\(stageManager) \(placed.count) placed on \(desktopsArranged) desktops, \(elsewhere.count) from elsewhere, \(hide.count) apps hidden, \(skipped.count) skips, \(missing.count) desktops missing, \(opened.count) opened, stopped=\(String(describing: sweep.stopped), privacy: .public)")
-        return AllDesktopsOutcome(placed: placed.count, desktops: desktopsArranged, elsewhereApps: elsewhere.map { layout.windows[$0].appName },
+        log.notice("Restored a layout across desktops: stageManager=\(stageManager) \(progress.placed.count) placed on \(progress.desktopsArranged) desktops, \(progress.elsewhere.count) from elsewhere, \(hide.count) apps hidden, \(skipped.count) skips, \(missing.count) desktops missing, \(opened.count) opened, stopped=\(String(describing: sweep.stopped), privacy: .public)")
+        return AllDesktopsOutcome(placed: progress.placed.count, desktops: progress.desktopsArranged,
+                                  elsewhereApps: progress.elsewhere.map { layout.windows[$0].appName },
                                   skipped: skipped, missing: missing, stopped: sweep.stopped)
     }
 

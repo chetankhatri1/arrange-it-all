@@ -1,0 +1,59 @@
+/// The bookkeeping of a restore across desktops, visit by visit (spec "Restore"): which saved
+/// desktop each visited desktop was taken to be, and what has been placed so far.
+public struct AllDesktopsProgress: Sendable {
+    /// Saved indices of the windows placed.
+    public private(set) var placed = Set<Int>()
+    /// Saved indices of windows placed on another desktop or screen than when saved.
+    public private(set) var elsewhere: [Int] = []
+    /// Saved indices of windows found parked in Stage Manager's strip and left there.
+    public private(set) var leftInStrip = Set<Int>()
+    /// Visited desktops where at least one window was placed.
+    public private(set) var desktopsArranged = 0
+    /// Saved desktops some visited desktop was taken to be.
+    public private(set) var claimed = Set<DesktopKey>()
+    private var unclaimed: Set<DesktopKey>
+    private let reached: [String: Set<Int>]
+
+    public init(layout: SavedLayout) {
+        var keys = Set(layout.windows.compactMap(\.desktopKey))
+        for screen in layout.desktops ?? [] where screen.count > 0 {
+            for number in 1...screen.count { keys.insert(DesktopKey(screenID: screen.screenID, number: number)) }
+        }
+        unclaimed = keys
+        reached = Dictionary((layout.desktops ?? []).map { ($0.screenID, Set($0.reached)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Plans the desktop being visited. `layout` is the restore's layout, with stale window numbers
+    /// dropped (it can change mid-restore as apps open; its windows keep their indices).
+    public func plan(layout: SavedLayout, screenID: String, position: Int, screens: [ScreenInfo], live: [LiveWindow],
+                     liveScreenIDs: [Int: String], parked: Set<Int>, existingNumbers: [Int: String]) -> DesktopVisitPlan {
+        planDesktopVisit(layout: layout, screenID: screenID, position: position, screens: screens, live: live,
+                         liveScreenIDs: liveScreenIDs, parked: parked, alreadyPlaced: placed, unclaimed: unclaimed,
+                         existingNumbers: existingNumbers)
+    }
+
+    /// Records a visit once its moves are made.
+    public mutating func record(_ visit: DesktopVisitPlan) {
+        placed.formUnion(visit.placed)
+        elsewhere += visit.elsewhere
+        leftInStrip.formUnion(visit.inStrip)
+        if !visit.moves.isEmpty { desktopsArranged += 1 }
+        if let key = visit.claimed {
+            unclaimed.remove(key)
+            claimed.insert(key)
+        }
+    }
+
+    /// Whether the layout covers the visited desktop, so that with Stage Manager off the other
+    /// apps showing on it are hidden after a full sweep.
+    public func covers(_ visit: DesktopVisitPlan) -> Bool {
+        guard let key = visit.claimed else { return false }
+        return reached[key.screenID]?.contains(key.number) == true
+    }
+
+    /// After a full sweep: saved desktops of connected screens that have gone. `counts`: how many
+    /// desktops the sweep found on each screen.
+    public func missing(layout: SavedLayout, connected: Set<String>, counts: [String: Int]) -> [DesktopKey] {
+        missingDesktops(layout: layout, claimed: claimed, connected: connected)
+    }
+}
