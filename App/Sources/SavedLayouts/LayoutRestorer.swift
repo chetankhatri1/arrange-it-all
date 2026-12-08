@@ -111,6 +111,8 @@ final class LayoutRestorer {
                               liveScreenIDs: Dictionary(uniqueKeysWithValues: snapshot.live.map { ($0.id, screen.id) }),
                               parked: parked, existingNumbers: WindowInventory.windowOwners())
             }
+            // The switch to this desktop took a second or more: the user may have started since.
+            if DesktopSweeper.userTookOverDuringVisit { return false }
             var snapshot = gather(layoutBundles, stageManager: stageManager, on: screen)
             var visit = planHere(snapshot, parked: snapshot.parked)
 
@@ -142,7 +144,9 @@ final class LayoutRestorer {
                 let matched = (visit.placed + visit.inStrip).sorted()
                 let stageLayout = SavedLayout(id: layout.id, name: layout.name, createdAt: layout.createdAt, screens: layout.screens,
                                               windows: matched.map { layout.windows[$0] })
-                let stage = await buildStage(stageLayout, Set(stageLayout.windows.map(\.bundleID)), failures: failures, only: screen)
+                if DesktopSweeper.userTookOverDuringVisit { return false }
+                let stage = await buildStage(stageLayout, Set(stageLayout.windows.map(\.bundleID)), failures: failures, only: screen,
+                                             pointerHome: DesktopSweeper.expectedPointer)
                 if stage.pointerMoved || DesktopSweeper.desktopChangedDuringVisit { return false }
                 if stage.changed {
                     snapshot = gather(layoutBundles, stageManager: stageManager, on: screen)
@@ -284,7 +288,7 @@ final class LayoutRestorer {
     private struct StageOutcome { var changed = false; var pointerMoved = false }
 
     private func buildStage(_ layout: SavedLayout, _ layoutBundles: Set<String>, failures: [String: LaunchFailure],
-                            only: ScreenInfo? = nil) async -> StageOutcome {
+                            only: ScreenInfo? = nil, pointerHome: CGPoint? = nil) async -> StageOutcome {
         let savedNumbers = Set(layout.windows.compactMap(\.windowNumber))
         // The planned windows that are parked, per pid, in layout order.
         func parkedWanted() -> (snapshot: Snapshot, byPID: [(pid: Int32, parked: Int, showing: Int)], showingFrames: [CGRect],
@@ -325,7 +329,8 @@ final class LayoutRestorer {
         guard state.byPID.contains(where: { $0.parked > 0 }) else { return StageOutcome() }
         var changed = false
         // Every click checks the pointer is still here: moving the mouse at any point stops them.
-        let home = StageManager.pointerLocation()
+        // Inside a sweep, "here" is where the sweep left it.
+        let home = pointerHome ?? StageManager.pointerLocation()
 
         // 1. Each display has its own stage and strip. On every display with layout windows
         //    parked and none on its stage, bring back that strip's set holding most of them.

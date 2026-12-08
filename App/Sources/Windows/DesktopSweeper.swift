@@ -66,6 +66,10 @@ enum DesktopSweeper {
     /// sweep last checked. The visit should then stop without moving anything more.
     static var userTookOverDuringVisit: Bool { running?.userTookOver() ?? false }
 
+    /// For a visit: where the sweep left the pointer. Strip clicks during a visit must find it
+    /// there, not wherever it is when they start.
+    static var expectedPointer: CGPoint? { running?.expectedPointer }
+
     /// The window-server numbers of the windows showing on `screen`, to tell when a switch has settled.
     static func visibleWindowNumbers(on screen: ScreenInfo) -> Set<Int> {
         Set(WindowInventory.onScreenWindows().filter { screen.frame.contains(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY)) }.map(\.number))
@@ -77,7 +81,7 @@ enum DesktopSweeper {
     private final class Runner {
         let pointerHome = StageManager.pointerLocation()
         private let watch = SyntheticInput.Watch()
-        private var expectedPointer: CGPoint
+        private(set) var expectedPointer: CGPoint
         private let changes = OSAllocatedUnfairLock(initialState: 0)
         private var expectedChanges = 0
         private var observer: NSObjectProtocol?
