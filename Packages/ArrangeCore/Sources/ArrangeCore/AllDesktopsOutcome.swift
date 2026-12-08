@@ -11,9 +11,12 @@ public struct AllDesktopsOutcome: Equatable, Sendable {
     /// Saved desktops with windows that weren't found.
     public var missing: [DesktopKey]
     public var stopped: SweepStop?
+    /// After a stop: saved desktops with windows that the sweep didn't get to.
+    public var notReached: [DesktopKey]
 
     public init(placed: Int = 0, desktops: Int = 0, elsewhereApps: [String] = [], skipped: [SkippedApp] = [],
-                missing: [DesktopKey] = [], stopped: SweepStop? = nil) {
+                missing: [DesktopKey] = [], stopped: SweepStop? = nil, notReached: [DesktopKey] = []) {
+        self.notReached = notReached
         self.placed = placed
         self.desktops = desktops
         self.elsewhereApps = elsewhereApps
@@ -87,10 +90,26 @@ public func allDesktopsSummary(_ outcome: AllDesktopsOutcome, layoutName: String
     for key in outcome.missing {
         sentences.append("Desktop \(key.number) of \(screenNames[key.screenID] ?? "a screen") isn't there any more")
     }
-    switch outcome.stopped {
-    case nil: break
-    case .userTookOver?: sentences.append("Stopped because the mouse or keyboard was used, so some desktops weren't arranged")
-    case _?: sentences.append("Stopped because a desktop switch didn't go as expected, so some desktops weren't arranged")
+    if let stopped = outcome.stopped {
+        var sentence = stopped == .userTookOver ? "Stopped because the mouse or keyboard was used"
+                                                : "Stopped because a desktop switch didn't go as expected"
+        if !outcome.notReached.isEmpty {
+            sentence += ", before it reached " + desktopList(outcome.notReached, screenNames: screenNames)
+        }
+        sentences.append(sentence)
     }
     return sentences.joined(separator: ". ")
+}
+
+/// "Desktops 3 and 4 of DELL U4323QE and Desktop 1 of Built-in Retina Display".
+private func desktopList(_ keys: [DesktopKey], screenNames: [String: String]) -> String {
+    var screens: [String] = []
+    for key in keys.sorted() where !screens.contains(key.screenID) { screens.append(key.screenID) }
+    return screens.map { screen in
+        let numbers = keys.filter { $0.screenID == screen }.map(\.number).sorted().map(String.init)
+        let list = numbers.count == 1 ? "Desktop \(numbers[0])"
+                                      : "Desktops \(numbers.dropLast().joined(separator: ", ")) and \(numbers.last!)"
+        return "\(list) of \(screenNames[screen] ?? "a screen")"
+    }
+    .joined(separator: " and ")
 }

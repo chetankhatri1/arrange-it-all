@@ -4,9 +4,12 @@ import Testing
 import ArrangeCore
 
 private func outcome(placed: Int, desktops: Int, elsewhereApps: [String] = [], skipped: [SkippedApp] = [],
-                     missing: [DesktopKey] = [], stopped: SweepStop? = nil) -> AllDesktopsOutcome {
-    AllDesktopsOutcome(placed: placed, desktops: desktops, elsewhereApps: elsewhereApps, skipped: skipped, missing: missing, stopped: stopped)
+                     missing: [DesktopKey] = [], stopped: SweepStop? = nil, notReached: [DesktopKey] = []) -> AllDesktopsOutcome {
+    AllDesktopsOutcome(placed: placed, desktops: desktops, elsewhereApps: elsewhereApps, skipped: skipped, missing: missing, stopped: stopped,
+                       notReached: notReached)
 }
+private let names = ["dell": "DELL U4323QE", "mbp": "Built-in Retina Display"]
+private func dell(_ number: Int) -> DesktopKey { DesktopKey(screenID: "dell", number: number) }
 
 @Test func fullSuccessSaysNothing() {
     #expect(allDesktopsSummary(outcome(placed: 14, desktops: 3), layoutName: "CK1", screenNames: [:]) == nil)
@@ -29,10 +32,12 @@ private func outcome(placed: Int, desktops: Int, elsewhereApps: [String] = [], s
 @Test func aStoppedSweepSaysSoAndHidesNothing() {
     #expect(appsToHideAfterSweep(visibleOnCoveredDesktops: [1, 2], layoutPIDs: [1], stopped: .userTookOver) == [])
     #expect(appsToHideAfterSweep(visibleOnCoveredDesktops: [1, 2], layoutPIDs: [1], stopped: nil) == [2])
-    #expect(allDesktopsSummary(outcome(placed: 5, desktops: 2, stopped: .userTookOver), layoutName: "CK1", screenNames: [:])
-            == "Restored CK1: 5 windows on 2 desktops. Stopped because the mouse or keyboard was used, so some desktops weren't arranged")
-    #expect(allDesktopsSummary(outcome(placed: 5, desktops: 2, stopped: .didNotLand), layoutName: "CK1", screenNames: [:])
-            == "Restored CK1: 5 windows on 2 desktops. Stopped because a desktop switch didn't go as expected, so some desktops weren't arranged")
+    // Review: the spec's goal is that the notice says what it didn't reach.
+    #expect(allDesktopsSummary(outcome(placed: 5, desktops: 2, stopped: .userTookOver, notReached: [dell(3), dell(4)]),
+                               layoutName: "CK1", screenNames: names)
+            == "Restored CK1: 5 windows on 2 desktops. Stopped because the mouse or keyboard was used, before it reached Desktops 3 and 4 of DELL U4323QE")
+    #expect(allDesktopsSummary(outcome(placed: 5, desktops: 2, stopped: .didNotLand), layoutName: "CK1", screenNames: names)
+            == "Restored CK1: 5 windows on 2 desktops. Stopped because a desktop switch didn't go as expected")
 }
 
 @Test func aSavedDesktopThatIsGoneIsReported() {
@@ -56,11 +61,13 @@ private func outcome(placed: Int, desktops: Int, elsewhereApps: [String] = [], s
                                                     SkippedApp(appName: "Chrome", reason: .windowsNotFound(2)),
                                                     SkippedApp(appName: "Slack", reason: .notInstalled)],
                                           stopped: .userTookOver),
-                                  layoutName: "E2E All", screenNames: [:])
-    #expect(text == "Restored E2E All: 6 windows on 1 desktop, 1 skipped (Slack isn't installed). Stopped because the mouse or keyboard was used, so some desktops weren't arranged")
+                                  layoutName: "E2E All", screenNames: names)
+    #expect(text == "Restored E2E All: 6 windows on 1 desktop, 1 skipped (Slack isn't installed). Stopped because the mouse or keyboard was used")
 }
 
 @Test func stoppedBeforePlacingAnythingSaysSoPlainly() {
-    #expect(allDesktopsSummary(outcome(placed: 0, desktops: 0, stopped: .userTookOver), layoutName: "E2E All", screenNames: [:])
-            == "Didn't restore E2E All. Stopped because the mouse or keyboard was used, so some desktops weren't arranged")
+    #expect(allDesktopsSummary(outcome(placed: 0, desktops: 0, stopped: .userTookOver,
+                                       notReached: [dell(2), dell(3), dell(4), DesktopKey(screenID: "mbp", number: 1)]),
+                               layoutName: "E2E All", screenNames: names)
+            == "Didn't restore E2E All. Stopped because the mouse or keyboard was used, before it reached Desktops 2, 3 and 4 of DELL U4323QE and Desktop 1 of Built-in Retina Display")
 }

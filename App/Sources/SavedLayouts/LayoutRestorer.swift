@@ -193,7 +193,8 @@ final class LayoutRestorer {
         log.notice("Restored a layout across desktops: stageManager=\(stageManager) \(progress.placed.count) placed on \(progress.desktopsArranged) desktops, \(progress.elsewhere.count) from elsewhere, \(hide.count) apps hidden, \(skipped.count) skips, \(missing.count) desktops missing, \(opened.count) opened, stopped=\(String(describing: sweep.stopped), privacy: .public)")
         return AllDesktopsOutcome(placed: progress.placed.count, desktops: progress.desktopsArranged,
                                   elsewhereApps: progress.elsewhere.map { layout.windows[$0].appName },
-                                  skipped: skipped, missing: missing, stopped: sweep.stopped)
+                                  skipped: skipped, missing: missing, stopped: sweep.stopped,
+                                  notReached: sweep.stopped == nil ? [] : progress.notReached(layout: layout, connected: Set(screens.map(\.id))))
     }
 
     /// Moves the windows, one at a time, letting other work run in between, then logs any that

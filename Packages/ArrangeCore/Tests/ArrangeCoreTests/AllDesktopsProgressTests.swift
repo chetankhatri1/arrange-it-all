@@ -165,3 +165,13 @@ private func dellDesktops(_ count: Int) -> [SavedScreenDesktops] {
     #expect(run.elsewhere == ["a", "b", "c"])
     #expect(run.progress.missing(layout: run.layout, connected: ["mbp", "dell"], counts: ["dell": 5, "mbp": 1]) == [key("mbp", 4)])
 }
+
+/// Stopped after two of four desktops: the saved desktops with windows it didn't get to, except
+/// one whose windows all turned up on a desktop it did visit, and the empty one.
+@Test func aStoppedRestoreKnowsWhichSavedDesktopsItDidNotReach() {
+    let run = restore([saved("a", "A", 1, desktop: 1), saved("b", "B", 2, desktop: 2), saved("c", "C", 3, desktop: 3),
+                       saved("d", "D", 4, desktop: 4)],
+                      desktops: dellDesktops(5),
+                      visits: [("dell", 1, [("a", "A", 1, 0)]), ("dell", 2, [("b", "B", 2, 0), ("d", "D", 4, 0)])])
+    #expect(run.progress.notReached(layout: run.layout, connected: ["dell"]) == [key("dell", 3)])
+}

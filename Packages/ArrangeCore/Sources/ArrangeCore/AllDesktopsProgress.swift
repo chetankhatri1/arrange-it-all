@@ -66,6 +66,21 @@ public struct AllDesktopsProgress: Sendable {
         return reached[key.screenID]?.contains(key.number) == true
     }
 
+    /// After a stopped sweep: saved desktops of connected screens with windows that no visited
+    /// desktop was taken to be and whose windows didn't all turn up elsewhere.
+    public func notReached(layout: SavedLayout, connected: Set<String>) -> [DesktopKey] {
+        let found = placed.union(leftInStrip)
+        let windowsByDesktop = Dictionary(grouping: layout.windows.indices.compactMap { index in
+            layout.windows[index].desktopKey.map { (key: $0, index: index) }
+        }, by: \.key)
+        return windowsByDesktop.compactMap { key, windows -> DesktopKey? in
+            guard connected.contains(key.screenID), !claimed.contains(key),
+                  !windows.allSatisfy({ found.contains($0.index) }) else { return nil }
+            return key
+        }
+        .sorted()
+    }
+
     /// After a full sweep: saved desktops of connected screens that have gone. `counts`: how many
     /// desktops the sweep found on each screen.
     public func missing(layout: SavedLayout, connected: Set<String>, counts: [String: Int]) -> [DesktopKey] {
