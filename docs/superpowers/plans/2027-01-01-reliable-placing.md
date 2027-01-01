@@ -49,8 +49,7 @@ The caller sends `target` once, then calls `observe` with the time since. Rules,
 2. Unreadable on three observations running → `.done(.failed)`.
 3. Past 1.5 s → `.done(.failed)`, or `.done(.fitted)` if the frame is the fitted one.
 4. Frame unchanged for 0.15 s but not in place → first time, `.send(target)`; second time, `.send(fittedFrame(...))` from the settled size; after that, `.done(.fitted)` if in place at the fitted frame, else `.done(.failed)`. Each send restarts the 0.15 s.
-5. A size still equal to the one first observed after both sends counts as `.fitted` only if the window is at the fitted origin.
-6. Otherwise `.wait`.
+5. Otherwise `.wait`.
 
 - [ ] **Step 1: Write the failing tests**
 
